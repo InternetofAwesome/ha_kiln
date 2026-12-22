@@ -5,8 +5,8 @@ substitutions:
   modbus_addr: "1"
   pv_scale: "0.1"        # PV registers are always x10
   # Safety limits: PLACEHOLDERS, set to your oven's real limits before any heat.
-  hard_max: "250"        # deg C: profile targets and PV must stay below
-  alarm_temp: "260"      # deg C: N1050 Hi alarm (opens the SSR line independently of the ESP); >= hard_max
+  hard_max: "750"        # deg C: kiln design max; profile targets capped here
+  alarm_temp: "780"      # deg C: N1050 Hi alarm (opens the SSR line independently of the ESP); placeholder, >= hard_max
   tolerance: "15"        # deg C band |PV-SP|
   deadman: 30s           # N1050 T1; heat stops this long after the ESP stops re-arming
 
