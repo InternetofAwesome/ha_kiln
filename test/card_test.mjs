@@ -1,0 +1,18 @@
+globalThis.HTMLElement = class { attachShadow(){ return {}; } };
+const reg = {}; globalThis.customElements = { get: ()=>null, define: (n,c)=>{reg[n]=c;} };
+globalThis.window = globalThis;
+await import('../ha/n1050-profile-card.js');
+const C = reg['n1050-profile-card']; const c = new C();
+let n=0, f=0; const ok=(x,m)=>{n++; if(!x){f++; console.log('FAIL',m);}};
+c._cfg = {hard_max:750, min_sp:20};
+const p = c._parse('100:600:300;750:60:0');
+ok(p.length===2 && p[0].r===10 && p[0].h===5 && p[1].t===750, 'parse');
+ok(c._parse('(too long, see event)')===null, 'parse long');
+c._rows=[{t:300,r:10,h:5}]; ok(c._validate().errs.length===0,'valid');
+c._rows=[{t:800,r:10,h:5}]; ok(c._validate().errs.length===1 && c._validate().bad.has('0t'),'over max');
+c._rows=[{t:100,r:0,h:0}]; ok(c._validate().errs.some(e=>/zero/.test(e)),'zero');
+c._rows=[{t:100,r:700,h:100}]; ok(c._validate().errs.some(e=>/12 h/.test(e)),'12h');
+c._rows=Array(33).fill({t:100,r:1,h:1}); ok(c._validate().errs.some(e=>/32/.test(e)),'33');
+c._rows=[{t:NaN,r:1,h:1}]; ok(c._validate().errs.length>0,'nan');
+c._rows=[{t:100,r:1.5,h:0.25}]; const pl=c._payload(); ok(pl.ramp_s[0]===90&&pl.hold_s[0]===15,'payload');
+console.log(n,'checks',f,'failed');
