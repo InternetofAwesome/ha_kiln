@@ -4,6 +4,11 @@ substitutions:
   rx_pin: GPIO18
   modbus_addr: "1"
   pv_scale: "0.1"        # PV registers are always x10
+  # Safety limits: PLACEHOLDERS, set to your oven's real limits before any heat.
+  hard_max: "250"        # deg C: profile targets and PV must stay below
+  alarm_temp: "260"      # deg C: N1050 Hi alarm (opens the SSR line independently of the ESP); >= hard_max
+  tolerance: "15"        # deg C band |PV-SP|
+  deadman: 30s           # N1050 T1; heat stops this long after the ESP stops re-arming
 
 esphome:
   name: ${node}
@@ -16,9 +21,41 @@ esp32:
 logger:
   hardware_uart: USB_CDC
 
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [n1050_profile]
+
 api:
   encryption:
     key: !secret api_key
+  on_client_connected:
+    - homeassistant.event:
+        event: esphome.${node}_profile
+        data:
+          profile: !lambda 'return id(prof).profile_text();'
+  actions:
+    - action: load_profile
+      variables:
+        targets: float[]
+        ramp_s: int[]
+        hold_s: int[]
+      then:
+        - lambda: id(prof).load_profile(targets, ramp_s, hold_s);
+        - homeassistant.event:
+            event: esphome.${node}_profile
+            data:
+              profile: !lambda 'return id(prof).profile_text();'
+    - action: start
+      then:
+        - lambda: id(prof).start();
+    - action: abort
+      then:
+        - lambda: id(prof).abort();
+    - action: clear_fault
+      then:
+        - lambda: id(prof).clear_fault();
 
 ota:
   - platform: esphome
@@ -44,7 +81,7 @@ modbus:
   send_wait_time: 250ms
 
 modbus_controller:
-  - id: n1050
+  - id: oven_mb
     modbus_id: modbus1
     address: ${modbus_addr}
     update_interval: 1s
@@ -52,7 +89,7 @@ modbus_controller:
 
 sensor:
   - platform: modbus_controller
-    modbus_controller_id: n1050
+    modbus_controller_id: oven_mb
     name: "PV"
     id: pv
     address: 1
@@ -63,7 +100,7 @@ sensor:
     filters:
       - multiply: ${pv_scale}
   - platform: modbus_controller
-    modbus_controller_id: n1050
+    modbus_controller_id: oven_mb
     name: "SP"
     id: sp
     address: 0
@@ -74,7 +111,7 @@ sensor:
     filters:
       - multiply: ${pv_scale}   # confirm on bench (dP.Po = 2)
   - platform: modbus_controller
-    modbus_controller_id: n1050
+    modbus_controller_id: oven_mb
     name: "MV"
     id: mv
     address: 2
@@ -85,7 +122,7 @@ sensor:
     filters:
       - multiply: 0.1
   - platform: modbus_controller
-    modbus_controller_id: n1050
+    modbus_controller_id: oven_mb
     name: "Status word 2"
     id: status2
     address: 13
@@ -93,10 +130,72 @@ sensor:
     value_type: U_WORD
     internal: true
   - platform: modbus_controller
-    modbus_controller_id: n1050
+    modbus_controller_id: oven_mb
     name: "Status word 3"
     id: status3
     address: 14
     register_type: holding
     value_type: U_WORD
     internal: true
+  - platform: template
+    name: "Step"
+    update_interval: 1s
+    accuracy_decimals: 0
+    lambda: 'return id(prof).step_index();'
+  - platform: template
+    name: "Elapsed"
+    update_interval: 1s
+    unit_of_measurement: "s"
+    accuracy_decimals: 0
+    lambda: 'return id(prof).elapsed_s();'
+  - platform: template
+    name: "Remaining"
+    update_interval: 1s
+    unit_of_measurement: "s"
+    accuracy_decimals: 0
+    lambda: 'return id(prof).remaining_s();'
+  - platform: template
+    name: "Deadman expiry"
+    update_interval: 1s
+    unit_of_measurement: "s"
+    accuracy_decimals: 0
+    lambda: 'return id(prof).deadman_s();'
+
+n1050_profile:
+  id: prof
+  modbus_controller_id: oven_mb
+  pv_sensor: pv
+  sp_sensor: sp
+  status2_sensor: status2
+  status3_sensor: status3
+  hard_max: ${hard_max}
+  alarm_temp: ${alarm_temp}
+  tolerance: ${tolerance}
+  deadman: ${deadman}
+  rearm: run_toggle   # bench test 1 picks run_toggle or t1_write
+
+text_sensor:
+  - platform: template
+    name: "Profile state"
+    update_interval: 1s
+    lambda: 'return id(prof).state_text();'
+  - platform: template
+    name: "Profile phase"
+    update_interval: 1s
+    lambda: 'return id(prof).phase_text();'
+  - platform: template
+    name: "Fault reason"
+    update_interval: 1s
+    lambda: 'return id(prof).fault_text();'
+  - platform: template
+    name: "Last error"
+    update_interval: 1s
+    lambda: 'return id(prof).last_error();'
+  - platform: template
+    name: "Profile"
+    update_interval: 5s
+    lambda: |-
+      std::string s = id(prof).profile_text();
+      if (s.size() > 250) return std::string("(too long, see event)");
+      return s;
+
