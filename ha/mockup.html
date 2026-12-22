@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>N1050 card mockup</title>
+<style>
+:root{--bg:#000;--fg:#fff;--dim:#9a9a9a;--line:#444;--accent:#E69F00;--sky:#56B4E9}
+*{box-sizing:border-box}body{margin:0;padding:16px;background:#111;color:var(--fg);font:14px system-ui,sans-serif}
+.card{max-width:760px;margin:auto;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:16px}
+.top{display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap}
+.state{font-size:44px;font-weight:700;letter-spacing:.04em}
+.sub{color:var(--dim)}
+.big{font-size:30px;font-variant-numeric:tabular-nums}
+.stat{min-width:90px}.stat small{display:block;color:var(--dim)}
+.fault{display:none;margin:12px 0;padding:10px 12px;border:3px double var(--fg);font-size:18px;font-weight:700}
+.fault.on{display:block}
+svg{width:100%;height:auto;display:block;margin:12px 0;background:#0a0a0a;border:1px solid var(--line)}
+.legend{display:flex;gap:18px;flex-wrap:wrap;color:var(--dim);font-size:12px}
+.legend svg{width:44px;height:10px;display:inline;margin:0 6px 0 0;border:0;background:none;vertical-align:middle}
+table{width:100%;border-collapse:collapse;margin-top:10px}
+th,td{padding:4px 6px;text-align:left;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-weight:500;font-size:12px}
+input{width:76px;background:#000;color:var(--fg);border:1px solid var(--dim);border-radius:4px;padding:4px}
+input.bad{border:2px solid var(--fg);outline:2px dashed var(--accent)}
+button{background:#000;color:var(--fg);border:2px solid var(--fg);border-radius:6px;padding:8px 14px;font-size:14px;cursor:pointer}
+button.pri{background:var(--fg);color:#000;font-weight:700}
+button.stop{border-style:dashed;font-weight:700}
+button.sm{padding:2px 8px;border-width:1px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
+.note{color:var(--dim);font-size:12px;margin-top:8px}
+</style></head><body>
+<div class="card">
+  <div class="top">
+    <div><div class="sub">N1050 oven</div><div class="state">&#9654; RUNNING</div><div class="sub">Step 2 of 4 &middot; HOLD</div></div>
+    <div class="stat"><small>PV</small><span class="big">182.4&deg;</span></div>
+    <div class="stat"><small>SP</small><span class="big">180.0&deg;</span></div>
+    <div class="stat"><small>Output</small><span class="big">37%</span></div>
+    <div class="stat"><small>Remaining</small><span class="big">14:20</span></div>
+    <div class="stat"><small>Deadman</small><span class="big">21 s</span></div>
+  </div>
+  <div class="fault" id="f">&#9888; FAULT: PV outside tolerance too long</div>
+
+  <svg viewBox="0 0 700 300" role="img" aria-label="Temperature versus time">
+    <g stroke="#333" stroke-width="1">
+      <line x1="50" y1="20" x2="50" y2="260"/><line x1="50" y1="260" x2="690" y2="260"/>
+      <line x1="50" y1="200" x2="690" y2="200" stroke-dasharray="2 6"/><line x1="50" y1="140" x2="690" y2="140" stroke-dasharray="2 6"/>
+      <line x1="50" y1="80" x2="690" y2="80" stroke-dasharray="2 6"/><line x1="50" y1="20" x2="690" y2="20" stroke-dasharray="2 6"/>
+    </g>
+    <g fill="#9a9a9a" font-size="11" text-anchor="end">
+      <text x="44" y="264">20</text><text x="44" y="204">100</text><text x="44" y="144">180</text><text x="44" y="84">260</text><text x="44" y="24">340</text>
+    </g>
+    <g fill="#9a9a9a" font-size="11" text-anchor="middle">
+      <text x="50" y="278">0</text><text x="210" y="278">20</text><text x="370" y="278">40</text><text x="530" y="278">60</text><text x="690" y="278">80 min</text>
+    </g>
+    <!-- hard max -->
+    <line x1="50" y1="46" x2="690" y2="46" stroke="#fff" stroke-width="1" stroke-dasharray="1 4"/>
+    <text x="688" y="40" fill="#fff" font-size="11" text-anchor="end">hard max 250&deg;</text>
+    <!-- plan: dashed -->
+    <polyline fill="none" stroke="#E69F00" stroke-width="2" stroke-dasharray="8 5" points="50,260 210,140 370,140 450,60 530,60 690,260"/>
+    <!-- SP: thin solid -->
+    <polyline fill="none" stroke="#fff" stroke-width="1" points="50,260 210,140 300,140"/>
+    <!-- PV: thick solid -->
+    <polyline fill="none" stroke="#56B4E9" stroke-width="4" points="50,260 110,215 170,165 210,148 250,142 300,137"/>
+    <line x1="300" y1="20" x2="300" y2="260" stroke="#fff" stroke-width="1" stroke-dasharray="1 3"/>
+    <text x="304" y="32" fill="#fff" font-size="11">now</text>
+  </svg>
+  <div class="legend">
+    <span><svg viewBox="0 0 44 10"><line x1="0" y1="5" x2="44" y2="5" stroke="#E69F00" stroke-width="2" stroke-dasharray="8 5"/></svg>Plan (dashed)</span>
+    <span><svg viewBox="0 0 44 10"><line x1="0" y1="5" x2="44" y2="5" stroke="#fff" stroke-width="1"/></svg>SP (thin)</span>
+    <span><svg viewBox="0 0 44 10"><line x1="0" y1="5" x2="44" y2="5" stroke="#56B4E9" stroke-width="4"/></svg>PV (thick)</span>
+  </div>
+
+  <table>
+    <tr><th>#</th><th>Target &deg;C</th><th>Ramp min</th><th>Hold min</th><th></th></tr>
+    <tr><td>1</td><td><input value="180"></td><td><input value="20"></td><td><input value="20"></td><td><button class="sm">&uarr;</button> <button class="sm">&darr;</button> <button class="sm">&times;</button></td></tr>
+    <tr><td>2</td><td><input value="240"></td><td><input value="10"></td><td><input value="15"></td><td><button class="sm">&uarr;</button> <button class="sm">&darr;</button> <button class="sm">&times;</button></td></tr>
+    <tr><td>3</td><td><input class="bad" value="300"></td><td><input value="5"></td><td><input value="0"></td><td><button class="sm">&uarr;</button> <button class="sm">&darr;</button> <button class="sm">&times;</button></td></tr>
+  </table>
+  <div class="note">&#9888; Step 3: target above hard max (250&deg;C). 3 of 32 steps &middot; 55 min of 12 h.</div>
+  <div class="row">
+    <button class="sm">+ Add step</button>
+    <span style="flex:1"></span>
+    <button>Load</button><button class="pri">&#9654; Start</button><button class="stop">&#9632; Abort</button><button onclick="document.getElementById('f').classList.toggle('on')">Clear fault</button>
+  </div>
+  <div class="note">Mockup only. "Clear fault" here toggles the fault banner so you can see it.</div>
+</div></body></html>
