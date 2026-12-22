@@ -25,6 +25,7 @@ button.pri{background:var(--fg);color:#000;font-weight:700}
 button.stop{border-style:dashed;font-weight:700}
 button.sm{padding:2px 8px;border-width:1px}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
+dialog{background:#000;color:#fff;border:3px double #fff;border-radius:8px;padding:18px;max-width:380px}dialog::backdrop{background:rgba(0,0,0,.7)}
 .note{color:var(--dim);font-size:12px;margin-top:8px}
 </style></head><body>
 <div class="card">
@@ -78,7 +79,10 @@ button.sm{padding:2px 8px;border-width:1px}
   <div class="row">
     <button class="sm">+ Add step</button>
     <span style="flex:1"></span>
-    <button>Load</button><button class="pri">&#9654; Start</button><button class="stop">&#9632; Abort</button><button onclick="document.getElementById('f').classList.toggle('on')">Clear fault</button>
+    <button>Load</button><button class="pri" onclick="ask('Start','Start the oven? Heat will be applied. 3 steps, 55 min, peak 240&deg;C.')">&#9654; Start</button><button class="stop" onclick="ask('Abort','Abort the run? Control stops (SP to minimum, RUN off).')">&#9632; Abort</button><button onclick="document.getElementById('f').classList.toggle('on')">Clear fault</button>
   </div>
   <div class="note">Mockup only. "Clear fault" here toggles the fault banner so you can see it.</div>
-</div></body></html>
+</div>
+<dialog id="dlg"><div id="dt" style="font-size:20px;font-weight:700"></div><p id="dm"></p>
+<div class="row"><button id="dn" onclick="dlg.close()">Cancel</button><button class="pri" id="dy" onclick="dlg.close()"></button></div></dialog>
+<script>function ask(a,m){dt.textContent='Confirm: '+a;dm.innerHTML=m;dy.textContent=a;dlg.showModal()}</script></body></html>
