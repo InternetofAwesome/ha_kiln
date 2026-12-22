@@ -1,6 +1,6 @@
 substitutions:
   node: n1050-oven
-  tx_pin: GPIO37
+  tx_pin: GPIO38
   rx_pin: GPIO39
   modbus_addr: "1"
   pv_scale: "0.1"        # PV registers are always x10
