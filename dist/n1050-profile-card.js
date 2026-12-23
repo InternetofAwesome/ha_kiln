@@ -25,7 +25,7 @@ const SPIN_AFTER_MS = 250, LOAD_TIMEOUT_MS = 10000;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const line1 = (color, dash) => `style="stroke:${color}" stroke-width="1"${dash ? ` stroke-dasharray="${dash}"` : ""}`;
 const STYLE = {
-  sp: line1("#E69F00", "10 8"), preview: line1("#E69F00", "2 4"), pv: line1("#56B4E9"), p: line1("var(--primary-text-color)"),
+  sp: line1("#E69F00", "7 4"), preview: line1("#E69F00", "2 4"), pv: line1("#56B4E9"), p: `style="stroke:var(--primary-text-color)" stroke-width="1.75" stroke-dasharray="2 3"`,
   // total output: the one term the N1050 actually reports, so a little heavier than the estimates
   mv: `style="stroke:var(--primary-text-color)" stroke-width="1.75"`,
   // yellow leans towards the text colour so it stays visible on light themes
@@ -294,7 +294,6 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     </div>
     <div class="dim" style="margin-top:10px" id="rtitle"></div>
     <svg class="chart" id="recent" viewBox="0 0 340 300" role="img" aria-label="Recent setpoint, temperature and estimated PID terms"></svg>
-    <div class="leg">${key(STYLE.sp, "SP")}${key(STYLE.pv, "PV")}${key(STYLE.mv, "Out")}${key(STYLE.p, "P est.")}${key(STYLE.i, "I est.", "li")}</div>
     <div class="dim" id="pidnote"></div>
   </div>
 </ha-card>
@@ -587,12 +586,12 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     const W = this._cfg.recent_minutes;
     const pb = this._num("pb");
     const dOn = this._num("dt") > 0;
-    this.$("rtitle").textContent = `Last ${W} min: °C (left), ${dOn ? "Out, P, I+D" : "Out, P, I"} % (right)`;
-    this.$("li").lastChild.textContent = dOn ? "I+D est." : "I est.";
+    this.$("rtitle").textContent = `Last ${W} min: temperature °C (top), ${dOn ? "Out, P, I+D" : "Out, P, I"} % (bottom)`;
     this.$("pidnote").textContent = pb === null ? "P, I, D need the Pb, Ir and Dt sensors (update the firmware)."
       : pb === 0 ? "Pb is 0 (on/off control): there are no P, I, D terms."
       : dOn ? "Dt is above 0: I and D cannot be separated." : "";
-    const L = 30, R = 306, T = 8, B = 282, H = 300;
+    // two panels with their own axes; every line is named, with a sample of its pattern, in the right margin
+    const L = 30, R = 290, H = 300, temp = { top: 8, bot: 134 }, out = { top: 156, bot: 282 };
     const times = this._grid(now - W * 60000, now);
     const pv = this._series("pv", times), sp = this._series("sp", times);
     const terms = { mv: this._series("mv", times), ...this._terms(times, pv, sp) };
@@ -603,31 +602,30 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     let g = "";
     const xStep = niceStep(W, 3);
     for (let m = 0; m <= W; m += xStep) g += text(X(now - m * 60000), H - 4, m ? `-${m}` : "now", m ? "middle" : "end");
-    const lab = [];
+    const panel = (box, lo, hi, step, unit, series) => {
+      const Y = (v) => box.bot - ((v - lo) / (hi - lo)) * (box.bot - box.top);
+      for (let v = lo; v <= hi; v += step) g += `<path d="M${L} ${Y(v)}H${R}" style="stroke:var(--divider-color)"/>` + text(L - 4, Y(v) + 3, `${v}${unit}`);
+      const ends = [];
+      for (const [vals, label, st] of series) {
+        g += poly(times.map((t, i) => [t, vals[i]]), X, Y, st);
+        const last = vals[vals.length - 1];
+        if (Number.isFinite(last)) ends.push({ label, st, y: Y(last) });
+      }
+      // spread the names so they do not sit on each other, keeping them inside the panel
+      ends.sort((a, b) => a.y - b.y);
+      ends.forEach((e, i) => { e.ty = Math.max(e.y, i ? ends[i - 1].ty + 13 : box.top); });
+      for (let i = ends.length - 1; i >= 0; i--) ends[i].ty = Math.min(ends[i].ty, i < ends.length - 1 ? ends[i + 1].ty - 13 : box.bot);
+      for (const e of ends) g += `<path d="M${R + 3} ${e.ty}h18" fill="none" ${e.st}/>` + text(R + 24, e.ty + 3, e.label, "start", "var(--primary-text-color)");
+    };
     if (temps.length) {
       const lo0 = Math.min(...temps), hi0 = Math.max(...temps), span = Math.max(hi0 - lo0, 10);
-      // with terms on the graph, keep the temperatures in the upper part (but not below 0 to do so)
-      const low = Math.max(Math.min(0, lo0), lo0 - span * (pct.length ? 1.3 : 0.1)), hi = hi0 + span * 0.05;
-      const step = niceStep(hi - low, 5);
-      const lo = Math.floor(low / step) * step; // the bottom of the axis is always a labelled value
-      const Y = (c) => B - ((c - lo) / (hi - lo)) * (B - T);
-      for (let c = lo; c <= hi; c += step) g += text(L - 4, Y(c) + 3, c);
-      g += poly(times.map((t, i) => [t, pv[i]]), X, Y, STYLE.pv);
-      g += poly(times.map((t, i) => [t, sp[i]]), X, Y, STYLE.sp);
+      const low = Math.max(Math.min(0, lo0), lo0 - span * 0.1), step = niceStep(hi0 + span * 0.05 - low, 4);
+      const lo = Math.floor(low / step) * step, hi = Math.ceil((hi0 + span * 0.05) / step) * step;
+      panel(temp, lo, hi, step, "", [[pv, "PV", STYLE.pv], [sp, "SP", STYLE.sp]]);
     } else g += text(170, H / 2, "No data yet", "middle");
     if (pct.length) {
-      const lo = Math.min(-40, Math.floor(Math.min(...pct) / 40) * 40), hi = Math.max(120, Math.ceil(Math.max(...pct) / 40) * 40);
-      const Y = (v) => B - ((v - lo) / (hi - lo)) * (B - T);
-      for (let v = lo; v <= hi; v += 40) g += `<path d="M${L} ${Y(v)}H${R}" style="stroke:var(${v ? "--divider-color" : "--secondary-text-color"})"/>` + text(R + 4, Y(v) + 3, `${v}%`, "start");
-      for (const [name, label] of [["mv", "Out"], ["i", dOn ? "I+D" : "I"], ["p", "P"]]) {
-        const vals = terms[name].map(clamp);
-        g += poly(times.map((t, i) => [t, vals[i]]), X, Y, STYLE[name]);
-        const last = vals[vals.length - 1];
-        if (Number.isFinite(last)) lab.push({ label, y: Y(last) });
-      }
-      // end labels, spread so they do not sit on each other
-      lab.sort((a, b) => a.y - b.y);
-      lab.forEach((l, i) => { l.ty = Math.max(l.y - 3, i ? lab[i - 1].ty + 11 : 10); g += text(R - 3, l.ty, l.label, "end", "var(--primary-text-color)"); });
+      const lo = Math.min(0, Math.floor(Math.min(...pct) / 50) * 50), hi = Math.max(100, Math.ceil(Math.max(...pct) / 50) * 50);
+      panel(out, lo, hi, niceStep(hi - lo, 4), "%", [[terms.mv.map(clamp), "Out", STYLE.mv], [terms.p.map(clamp), "P", STYLE.p], [terms.i.map(clamp), dOn ? "I+D" : "I", STYLE.i]]);
     }
     svg.innerHTML = g;
   }
