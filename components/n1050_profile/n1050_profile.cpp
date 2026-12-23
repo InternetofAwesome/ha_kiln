@@ -6,6 +6,8 @@
 namespace esphome::n1050_profile {
 
 static const char *const TAG = "n1050_profile";
+static const uint32_t REARM_GAP_MS = 500;
+static const uint32_t REARM_AUTO_MS = 1000;
 
 void N1050Profile::dump_config() {
   ESP_LOGCONFIG(TAG, "N1050 profile controller");
@@ -59,12 +61,22 @@ void N1050Profile::exec_(const std::vector<n1050::Action> &acts) {
         if (a.value != 0) write_reg_(REG_RUN, 1);
         break;
       case ActionType::REARM:
-        if (rearm_ == 0) {
-          write_reg_(REG_RUN, 0);
-          write_reg_(REG_RUN, 1);
-        } else {
+        if (rearm_ != 0) {
           write_reg_(REG_T1, (int16_t) cfg_.deadman_s);
+          break;
         }
+        // T1 restarts only if RUN stays off for a moment (bench 2026-12-22: 0.3 s works, back to back does not).
+        // A RUN toggle also resets the PID integrator; going through manual mode keeps it (bumpless return).
+        // The state checks drop the later writes if an abort or fault lands in the gap.
+        if (pb_ > 0) write_reg_(REG_CTR, 0);
+        write_reg_(REG_RUN, 0);
+        this->set_timeout("rearm", REARM_GAP_MS, [this]() {
+          if (engine_->state() == n1050::State::RUNNING) write_reg_(REG_RUN, 1);
+        });
+        if (pb_ > 0)
+          this->set_timeout("rearm_auto", REARM_GAP_MS + REARM_AUTO_MS, [this]() {
+            if (engine_->state() == n1050::State::RUNNING) write_reg_(REG_CTR, 1);
+          });
         break;
       case ActionType::PREFLIGHT:
         begin_preflight_();
@@ -78,53 +90,97 @@ void N1050Profile::cancel_preflight_() {
   job_id_++;
 }
 
-void N1050Profile::begin_preflight_() {
-  // Order matters: dP.Po first (it sets how the x10 values below are read), SP to min and RUN off before the
-  // timer config, RUN=1 last (t.Str = RUN starts T1 when RUN turns on).
-  std::vector<RegOp> ops = {
-      {REG_RUN, 0, "RUN=0"},
-      {REG_DP_PO, 2, "dP.Po"},
-      {REG_SP_HL, (int16_t) lroundf(cfg_.hard_max_c * VALUE_SCALE), "SP.HL"},
-      {REG_OUT4, 2, "out4=A1"},
-      {REG_FU_A1, 2, "Fu.A1=Hi"},
-      {REG_SP_A1, (int16_t) lroundf(alarm_c_ * VALUE_SCALE), "SP.A1"},
-      {REG_HY_A1, (int16_t) lroundf(alarm_hyst_ * VALUE_SCALE), "HY.A1"},
-      {REG_LBDT, (int16_t) lbdt_, "LBDT"},
-      {REG_T_TB, 0, "t.tb=MM:SS"},
-      {REG_T1, (int16_t) cfg_.deadman_s, "t1"},
-      {REG_T2, 0, "t2"},
-      {REG_T_STR, 3, "t.Str=RUN"},
-      {REG_T_RUN, 0, "t.RUN=off"},
-      {REG_SP, (int16_t) lroundf(cfg_.min_sp_c * VALUE_SCALE), "SP=min"},
-      {REG_RUN, 1, "RUN=1"},
+// Every setting that can change what the controller does, written on every start. Nothing is assumed from an
+// earlier power cycle or the front panel. Not written: comms (78-80, proven by the link itself), calibration,
+// password, display-only items and the ramp/soak tables (E.Pr = 0 keeps them off). Order matters: RUN=0, then input
+// type and dP.Po (they set ranges and scaling), SP limits before anything bounded by them.
+std::vector<RegOp> N1050Profile::settings_() const {
+  auto x10 = [](float v) { return (int16_t) lroundf(v * VALUE_SCALE); };
+  return {
+      {84, 0, "RUN=0"},
+      {71, (int16_t) tc_type_, "type"},
+      {72, 0, "unit=C"},
+      {73, 2, "dP.Po"},
+      {74, (int16_t) filter_, "FLtr"},
+      {77, 0, "oFFS"},
+      {75, 0, "SP.LL"},
+      {76, x10(cfg_.hard_max_c), "SP.HL"},
+      {19, 0, "Atun=off"},
+      {18, 0, "Act=reverse"},
+      {22, x10(pb_), "Pb"},
+      {20, (int16_t) lroundf(ir_ * 100.0f), "ir"},
+      {21, (int16_t) dt_, "dt"},
+      {23, x10(ct_), "Ct"},
+      {25, x10(hyst_), "HYSt"},
+      {26, 0, "SFSt=off"},
+      {86, 1, "Ctr=auto"},
+      {87, 0, "Ctr.E=off"},
+      {85, 1, "RUN.E=on"},  // panel can still stop it
+      {34, 0, "iE.ou=0%"},
+      {27, 0, "ou.LL=0%"},
+      {28, 1000, "ou.HL=100%"},  // output limit: 0 here would silently disable heat
+      {35, (int16_t) lbdt_, "LBDT"},
+      {30, 1, "out1=control"},
+      {31, 0, "out2=off"},
+      {32, 0, "out3=off"},
+      {33, 2, "out4=A1"},
+      {39, 2, "Fu.A1=Hi"},
+      {43, x10(alarm_c_), "SP.A1"},
+      {51, x10(alarm_hyst_), "HY.A1"},
+      {55, 0, "bL.A1=off"},
+      {47, 0, "SP1.E=off"},
+      {40, 0, "Fu.A2=off"},
+      {56, 0, "bL.A2=off"},
+      {48, 0, "SP2.E=off"},
+      {103, 0, "H.PrG=off"},
+      {119, 0, "E.Pr=none"},
+      {120, 3, "Pr.R=off"},  // never resume a program after a power cut
+      {92, 0, "t.tb=MM:SS"},
+      {95, (int16_t) cfg_.deadman_s, "t1"},
+      {96, 0, "t2"},
+      {97, 0, "t1.E=off"},
+      {99, 0, "t.End"},
+      {98, 3, "t.Str=RUN"},
+      {101, 0, "t.RUN=off"},
+      {0, x10(cfg_.min_sp_c), "SP=min"},
   };
+}
+
+void N1050Profile::begin_preflight_() {
   job_id_++;
-  const uint32_t id = job_id_;
   job_active_ = true;
   job_failed_ = false;
+  job_phase_ = 0;
   job_why_.clear();
+  const auto ops = settings_();
   job_pending_ = (int) ops.size();
-  job_deadline_ms_ = millis() + 15000;
-  for (auto &op : ops) write_reg_(op.reg, op.value);
-  // Read every register back after all writes are queued (FIFO). A clamped or dropped write shows as a mismatch.
-  for (auto &op : ops) {
-    RegOp o = op;
-    ctrl_->queue_command(modbus_controller::ModbusCommandItem::create_read_command(
-        ctrl_, modbus::EntityType::HOLDING, o.reg, 1,
-        [this, id, o](modbus::EntityType, uint16_t, std::span<const uint8_t> data) {
-          if (id != job_id_ || !job_active_) return;
-          job_pending_--;
-          int16_t got = data.size() >= 2 ? (int16_t) ((data[0] << 8) | data[1]) : (int16_t) 0x7FFF;
-          // RUN read-back: the first RUN=0 entry is only a write; verify it just does not error.
-          bool is_first_run = (o.reg == REG_RUN && o.value == 0);
-          if (!is_first_run && got != o.value && !job_failed_) {
-            job_failed_ = true;
-            char buf[96];
-            snprintf(buf, sizeof buf, "%s: wrote %d read %d", o.name, (int) o.value, (int) got);
-            job_why_ = buf;
-          }
-        }));
-  }
+  job_deadline_ms_ = millis() + 20000;
+  for (auto &op : ops) write_verified_(op);
+}
+
+// One write followed directly by its read-back. A clamped, rejected or dropped write shows as a mismatch.
+// Interleaving keeps replies flowing, so the freshness gate is not starved while the queue is busy.
+void N1050Profile::write_verified_(const RegOp &o) {
+  write_reg_(o.reg, o.value);
+  verify_(o);
+}
+
+void N1050Profile::verify_(const RegOp &o) {
+  const uint32_t id = job_id_;
+  ctrl_->queue_command(modbus_controller::ModbusCommandItem::create_read_command(
+      ctrl_, modbus::EntityType::HOLDING, o.reg, 1,
+      [this, id, o](modbus::EntityType, uint16_t, std::span<const uint8_t> data) {
+        if (data.size() >= 2) last_good_read_ms_ = millis();
+        if (id != job_id_ || !job_active_) return;
+        job_pending_--;
+        int16_t got = data.size() >= 2 ? (int16_t) ((data[0] << 8) | data[1]) : (int16_t) 0x7FFF;
+        if (got != o.value && !job_failed_) {
+          job_failed_ = true;
+          char buf[96];
+          snprintf(buf, sizeof buf, "%s: wrote %d read %d", o.name, (int) o.value, (int) got);
+          job_why_ = buf;
+        }
+      }));
 }
 
 void N1050Profile::finish_preflight_(bool ok, const std::string &why) {
@@ -147,9 +203,21 @@ void N1050Profile::loop() {
   if (now - last_tick_ms_ < 1000) return;
   last_tick_ms_ = now;
 
+  // A gate fault during preflight drops the job, so RUN=1 is never queued after it.
+  if (job_active_ && engine_->state() != n1050::State::PREFLIGHT) cancel_preflight_();
   if (job_active_) {
     if (job_failed_) finish_preflight_(false, job_why_);
-    else if (job_pending_ <= 0) finish_preflight_(true, "");
+    else if (job_pending_ <= 0 && job_phase_ == 0) {
+      // Second pass, reads only: catches a later write having changed an earlier setting.
+      job_phase_ = 1;
+      const auto ops = settings_();
+      job_pending_ = (int) ops.size();
+      for (auto &op : ops) verify_(op);
+    } else if (job_pending_ <= 0 && job_phase_ == 1) {
+      job_phase_ = 2;
+      job_pending_ = 1;
+      write_verified_({REG_RUN, 1, "RUN=1"});
+    } else if (job_pending_ <= 0) finish_preflight_(true, "");
     else if ((int32_t) (now - job_deadline_ms_) > 0) finish_preflight_(false, "read-back timeout");
   }
   std::vector<n1050::Action> acts;

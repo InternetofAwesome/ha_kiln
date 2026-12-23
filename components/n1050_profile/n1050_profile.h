@@ -11,9 +11,7 @@ namespace esphome::n1050_profile {
 
 // N1050 register map (zero-based, manual section 14.3). SP/alarm values are x10 with dP.Po = 2.
 constexpr float VALUE_SCALE = 10.0f;  // single place for the SP scaling assumption (bench test 4)
-constexpr uint16_t REG_SP = 0, REG_OUT4 = 33, REG_LBDT = 35, REG_FU_A1 = 39, REG_SP_A1 = 43, REG_HY_A1 = 51,
-                   REG_DP_PO = 73, REG_SP_HL = 76, REG_RUN = 84, REG_T_TB = 92, REG_T1 = 95, REG_T2 = 96,
-                   REG_T_STR = 98, REG_T_RUN = 101;
+constexpr uint16_t REG_SP = 0, REG_RUN = 84, REG_CTR = 86, REG_T1 = 95;
 
 struct RegOp {
   uint16_t reg;
@@ -41,6 +39,8 @@ class N1050Profile : public Component {
   void set_alarm(float t, float hyst) { alarm_c_ = t; alarm_hyst_ = hyst; }
   void set_lbdt(int m) { lbdt_ = m; }
   void set_rearm_method(int m) { rearm_ = m; }
+  void set_input(int type, int filter_s) { tc_type_ = type; filter_ = filter_s; }
+  void set_pid(float pb, float ir, int dt, float ct, float hyst) { pb_ = pb; ir_ = ir; dt_ = dt; ct_ = ct; hyst_ = hyst; }
 
   void setup() override;
   void loop() override;
@@ -69,6 +69,9 @@ class N1050Profile : public Component {
   void write_reg_(uint16_t reg, int16_t value);
   void exec_(const std::vector<n1050::Action> &acts);
   void begin_preflight_();
+  std::vector<RegOp> settings_() const;
+  void write_verified_(const RegOp &o);
+  void verify_(const RegOp &o);
   void cancel_preflight_();
   void finish_preflight_(bool ok, const std::string &why);
   n1050::Observation observe_() const;
@@ -91,6 +94,9 @@ class N1050Profile : public Component {
   uint32_t job_deadline_ms_{0};
   int job_pending_{0};
   bool job_failed_{false};
+  int job_phase_{0};
+  int tc_type_{1}, filter_{5}, dt_{0};
+  float pb_{0}, ir_{0}, ct_{2}, hyst_{0};
   std::string job_why_;
 };
 

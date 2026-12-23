@@ -24,7 +24,7 @@ cp -n esphome/secrets.yaml.example esphome/secrets.yaml   # gitignored; fill in 
 ~/esphome-venv/bin/esphome compile esphome/kiln.yaml
 ~/esphome-venv/bin/esphome run esphome/kiln.yaml        # first flash over USB
 ```
-Edit the safety substitutions at the top of `kiln.yaml` (hard_max 750, alarm_temp 780 are placeholders; alarm_temp must be >= hard_max).
+Edit the safety substitutions at the top of `kiln.yaml` (hard_max 750, alarm_temp 750 are placeholders; keep alarm_temp = hard_max).
 The PV gate faults at PV >= hard_max, so keep targets below it or expect a fault on overshoot.
 Host tests: `g++ -std=c++17 -o /tmp/t esphome/test/engine_test.cpp esphome/components/n1050_profile/engine.cpp && /tmp/t`
 and `bun esphome/test/card_test.mjs`.
@@ -45,10 +45,10 @@ min_sp: 20
 
 ## Bench tests (user, before first real heat; no heater load)
 Read-only first: flash, confirm PV/SP/MV/status words update, swap A/B if not. Then:
-- [ ] 1. Re-arm: try `rearm: run_toggle` and `t1_write`; pick the one that restarts T1 with no output glitch; check whether run_toggle resets the PID (watch MV).
-- [ ] 2. T1 expiry -> RUN = 0 and outputs off, seen in status word 2.
-- [ ] 3. Power-cycle the N1050 mid-run: what RUN and T1 do on power-up.
-- [ ] 4. SP scaling: writing 2000 to reg 0 should show 200.0 C (VALUE_SCALE in n1050_profile.h); do SP writes persist across a power cycle (EEPROM wear)?
+- [ ] 1. Re-arm: RUN=0, 0.5 s, RUN=1 restarts T1 (found 2026-12-22; t1 write and gapless toggle do not). Still to check: does it reset the PID (watch MV)?
+- [x] 2. T1 expiry -> RUN = 0, seen in status word 2 (2026-12-22; output terminals not yet measured).
+- [x] 3. Power-cycle (2026-12-22): RUN and SP persist, output resumes at once; T1 restarts at power-up and drops RUN. Open TC at power-up: PV reads full scale, status3 0x000c, no output, Hi alarm on.
+- [ ] 4. SP scaling confirmed x10 and SP persists across a power cycle (2026-12-22). Still open: EEPROM wear from frequent SP writes.
 - [ ] 5. Hi alarm opens the SSR line with the ESP unplugged.
 - [ ] 6. Failure drills: pull ESP power, kill Wi-Fi, unplug RS485, hang the loop (debug action) -> off within T1 each time.
 - [ ] 7. Preflight read-back: confirm every config register passes (log), and that a deliberately wrong value (e.g. alarm_temp above the N1050 limit) faults instead of starting.

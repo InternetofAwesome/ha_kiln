@@ -24,6 +24,14 @@ CONF_ALARM_TEMP = "alarm_temp"
 CONF_ALARM_HYST = "alarm_hysteresis"
 CONF_LBDT = "lbdt_minutes"
 CONF_REARM = "rearm"
+CONF_TC = "thermocouple"
+CONF_FILTER = "input_filter"
+CONF_PB = "pid_pb"
+CONF_IR = "pid_ir"
+CONF_DT = "pid_dt"
+CONF_CT = "cycle_time"
+CONF_HYST = "onoff_hysteresis"
+TC = {"J": 0, "K": 1, "T": 2, "S": 3}
 
 # fkey is not offered: the manual's key-emulation register (117) lists P/UP/DOWN/BACK only, no F key code.
 REARM = {"run_toggle": 0, "t1_write": 1}
@@ -59,6 +67,14 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ALARM_HYST, default=5.0): cv.float_range(min=0.1, max=100),
             cv.Optional(CONF_LBDT, default=0): cv.int_range(min=0, max=999),
             cv.Optional(CONF_REARM, default="run_toggle"): cv.enum(REARM, lower=True),
+            cv.Required(CONF_TC): cv.enum(TC, upper=True),
+            cv.Optional(CONF_FILTER, default=5): cv.int_range(min=0, max=300),
+            # PID terms are written on every start: copy autotune results here. pid_pb 0 = on/off control.
+            cv.Optional(CONF_PB, default=0.0): cv.float_range(min=0, max=500),
+            cv.Optional(CONF_IR, default=0.0): cv.float_range(min=0, max=30),
+            cv.Optional(CONF_DT, default=0): cv.int_range(min=0, max=250),
+            cv.Optional(CONF_CT, default=2.0): cv.float_range(min=0.5, max=100),
+            cv.Optional(CONF_HYST, default=0.0): cv.float_range(min=0, max=100),
         }
     ).extend(cv.COMPONENT_SCHEMA),
     _check,
@@ -81,3 +97,5 @@ async def to_code(config):
     cg.add(var.set_alarm(config[CONF_ALARM_TEMP], config[CONF_ALARM_HYST]))
     cg.add(var.set_lbdt(config[CONF_LBDT]))
     cg.add(var.set_rearm_method(config[CONF_REARM]))
+    cg.add(var.set_input(config[CONF_TC], config[CONF_FILTER]))
+    cg.add(var.set_pid(config[CONF_PB], config[CONF_IR], config[CONF_DT], config[CONF_CT], config[CONF_HYST]))

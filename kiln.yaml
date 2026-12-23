@@ -6,7 +6,7 @@ substitutions:
   pv_scale: "0.1"        # PV registers are always x10
   # Safety limits: PLACEHOLDERS, set to your oven's real limits before any heat.
   hard_max: "750"        # deg C: kiln design max; profile targets capped here
-  alarm_temp: "780"      # deg C: N1050 Hi alarm (opens the SSR line independently of the ESP); placeholder, >= hard_max
+  alarm_temp: "750"      # deg C: N1050 Hi alarm (opens the SSR line independently of the ESP); placeholder, = hard_max (N1050 rejected 780 with SP.HL 750)
   tolerance: "15"        # deg C band |PV-SP|
   deadman: 30s           # N1050 T1; heat stops this long after the ESP stops re-arming
 
@@ -80,6 +80,7 @@ modbus:
   id: modbus1
   uart_id: rs485
   send_wait_time: 250ms
+  turnaround_time: 20ms   # default 600ms starves the preflight; N1050 needs ~2 ms
 
 modbus_controller:
   - id: oven_mb
@@ -171,9 +172,14 @@ n1050_profile:
   status3_sensor: status3
   hard_max: ${hard_max}
   alarm_temp: ${alarm_temp}
+  thermocouple: K     # MUST match the probe: a K probe read as J shows too low and overheats
+  pid_pb: 0           # 0 = on/off until autotuned; then copy Pb, ir, dt here
+  pid_ir: 0
+  pid_dt: 0
+  cycle_time: 2       # s, SSR PWM period
   tolerance: ${tolerance}
   deadman: ${deadman}
-  rearm: run_toggle   # bench test 1 picks run_toggle or t1_write
+  rearm: run_toggle   # bench 2026-12-22: RUN off 0.5 s then on restarts T1; writing t1 does not
 
 text_sensor:
   - platform: template
