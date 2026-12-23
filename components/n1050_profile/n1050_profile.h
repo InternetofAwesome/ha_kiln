@@ -1,4 +1,5 @@
 #pragma once
+#include "esphome/core/defines.h"
 #include <string>
 #include <vector>
 #include "esphome/core/component.h"
@@ -53,6 +54,12 @@ class N1050Profile : public Component {
   void start();
   void abort();
   void clear_fault();
+#ifdef USE_N1050_DEBUG
+  // Debug access to any register. Bypasses the engine and all gates. The result shows in debug_reply().
+  void debug_read(int reg, int count);
+  void debug_write(int reg, int value);
+  std::string debug_reply() const { return debug_reply_; }
+#endif
 
   // Entity getters (YAML template entities poll these)
   std::string state_text() const { return n1050::state_name(engine_->state()); }
@@ -87,6 +94,10 @@ class N1050Profile : public Component {
   uint32_t last_tick_ms_{0};
   ESPPreferenceObject pref_;
   std::string load_error_;
+#ifdef USE_N1050_DEBUG
+  std::string debug_reply_;
+  uint32_t debug_seq_{0};
+#endif
 
   // preflight job
   uint32_t job_id_{0};

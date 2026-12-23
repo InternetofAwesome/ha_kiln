@@ -10,6 +10,10 @@ substitutions:
   tolerance: "15"        # deg C band |PV-SP|
   deadman: 30s           # N1050 T1; heat stops this long after the ESP stops re-arming
 
+# Raw register access for tools/n1050.py (no safety gates). Delete the "debug:" line to compile it out.
+packages:
+  debug: !include debug.yaml
+
 esphome:
   name: ${node}
   friendly_name: Kiln
@@ -29,6 +33,7 @@ external_components:
     components: [n1050_profile]
 
 api:
+  reboot_timeout: 0s   # never reboot for lack of HA: it would kill a firing
   encryption:
     key: !secret encryption_key_kiln
   on_client_connected:
@@ -63,6 +68,8 @@ ota:
     password: !secret ota_password
 
 wifi:
+  power_save_mode: none   # power saving made pings take seconds
+  reboot_timeout: 0s      # never reboot for lack of Wi-Fi
   ssid: !secret wifi_ssid
   password: !secret wifi_password
 
@@ -139,6 +146,9 @@ sensor:
     register_type: holding
     value_type: U_WORD
     internal: true
+  - platform: wifi_signal
+    name: "WiFi Signal Strength"
+    update_interval: 60s
   - platform: template
     name: "Step"
     update_interval: 1s

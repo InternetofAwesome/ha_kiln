@@ -1,0 +1,25 @@
+# Debug interface: raw read/write of any N1050 register, bypassing the engine and every safety gate.
+# Included from kiln.yaml; drop that include and none of this (C++ too) is built.
+n1050_profile:
+  debug: true
+
+api:
+  actions:
+    - action: read_register
+      variables:
+        address: int
+        count: int
+      then:
+        - lambda: id(prof).debug_read(address, count);
+    - action: write_register
+      variables:
+        address: int
+        value: int
+      then:
+        - lambda: id(prof).debug_write(address, value);
+
+text_sensor:
+  - platform: template
+    name: "Debug reply"
+    update_interval: 500ms
+    lambda: 'return id(prof).debug_reply();'

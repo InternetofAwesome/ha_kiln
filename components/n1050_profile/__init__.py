@@ -24,6 +24,7 @@ CONF_ALARM_TEMP = "alarm_temp"
 CONF_ALARM_HYST = "alarm_hysteresis"
 CONF_LBDT = "lbdt_minutes"
 CONF_REARM = "rearm"
+CONF_DEBUG = "debug"
 CONF_TC = "thermocouple"
 CONF_FILTER = "input_filter"
 CONF_PB = "pid_pb"
@@ -68,6 +69,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_LBDT, default=0): cv.int_range(min=0, max=999),
             cv.Optional(CONF_REARM, default="run_toggle"): cv.enum(REARM, lower=True),
             cv.Required(CONF_TC): cv.enum(TC, upper=True),
+            cv.Optional(CONF_DEBUG, default=False): cv.boolean,
             cv.Optional(CONF_FILTER, default=5): cv.int_range(min=0, max=300),
             # PID terms are written on every start: copy autotune results here. pid_pb 0 = on/off control.
             cv.Optional(CONF_PB, default=0.0): cv.float_range(min=0, max=500),
@@ -84,6 +86,8 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
+    if config[CONF_DEBUG]:
+        cg.add_define("USE_N1050_DEBUG")
     mc = await cg.get_variable(config[CONF_MODBUS_CONTROLLER_ID])
     cg.add(var.set_controller(mc))
     for key, setter in ((CONF_PV, "set_pv"), (CONF_SP, "set_sp"), (CONF_STATUS2, "set_status2"), (CONF_STATUS3, "set_status3")):

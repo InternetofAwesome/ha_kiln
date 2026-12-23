@@ -272,6 +272,38 @@ void N1050Profile::abort() {
 
 void N1050Profile::clear_fault() { engine_->clear_fault(); }
 
+#ifdef USE_N1050_DEBUG
+// Reply format: "#seq reg=value ..."; "#seq pending" stays if the N1050 rejected the request (see the log).
+void N1050Profile::debug_read(int reg, int count) {
+  const uint32_t seq = ++debug_seq_;
+  if (reg < 0 || reg > 0xFFFF || count < 1 || count > 16) {
+    debug_reply_ = "#" + std::to_string(seq) + " bad request";
+    return;
+  }
+  debug_reply_ = "#" + std::to_string(seq) + " pending";
+  ctrl_->queue_command(modbus_controller::ModbusCommandItem::create_read_command(
+      ctrl_, modbus::EntityType::HOLDING, (uint16_t) reg, (uint16_t) count,
+      [this, seq, reg](modbus::EntityType, uint16_t, std::span<const uint8_t> data) {
+        if (seq != debug_seq_) return;
+        std::string s = "#" + std::to_string(seq);
+        for (size_t i = 0; i + 1 < data.size(); i += 2)
+          s += " " + std::to_string(reg + (int) (i / 2)) + "=" + std::to_string((int16_t) ((data[i] << 8) | data[i + 1]));
+        debug_reply_ = s;
+        ESP_LOGI(TAG, "debug %s", s.c_str());
+      }));
+}
+
+void N1050Profile::debug_write(int reg, int value) {
+  if (reg < 0 || reg > 0xFFFF || value < -32768 || value > 32767) {
+    debug_reply_ = "#" + std::to_string(++debug_seq_) + " bad request";
+    return;
+  }
+  ESP_LOGW(TAG, "debug write reg %d = %d", reg, value);
+  write_reg_((uint16_t) reg, (int16_t) value);
+  debug_read(reg, 1);  // read back: a rejected or clamped write shows here
+}
+#endif
+
 std::string N1050Profile::phase_text() const {
   switch (engine_->phase()) {
     case n1050::Phase::RAMP: return "RAMP";

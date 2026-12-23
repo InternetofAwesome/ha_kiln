@@ -53,3 +53,7 @@ Read-only first: flash, confirm PV/SP/MV/status words update, swap A/B if not. T
 - [ ] 6. Failure drills: pull ESP power, kill Wi-Fi, unplug RS485, hang the loop (debug action) -> off within T1 each time.
 - [ ] 7. Preflight read-back: confirm every config register passes (log), and that a deliberately wrong value (e.g. alarm_temp above the N1050 limit) faults instead of starting.
 - [ ] 8. F-key re-arm (deferred): not implemented; revisit only if neither run_toggle nor t1_write works.
+
+## Debug access (no front panel needed)
+`esphome/tools/n1050.py r ADDR [COUNT] | w ADDR VALUE | a start|abort|clear_fault` (registers: manual, attachment 1).
+Writes bypass every safety gate. To compile it out, delete the `packages: debug:` include in `kiln.yaml`.
