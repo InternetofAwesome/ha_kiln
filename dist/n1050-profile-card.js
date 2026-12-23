@@ -8,15 +8,46 @@
  *   min_sp: 20
  *   # optional: entity_prefix: kiln   (default = node)
  *   # optional: entities: {pv: sensor.x, sp: sensor.y, ...}
- *   # optional: history_minutes: 30  (history shown while idle)
+ *   # optional: recent_minutes: 30    (window of the lower graph)
+ *   # optional: pb_span: 1520         (input span in deg C, used to estimate P and D; 1520 = type K)
  *
- * Series are told apart by dash and weight (plan dashed, SP thin, PV thick); colours are from
- * the colourblind-safe palette #E69F00 / #56B4E9 and never carry meaning alone.
+ * The card shows state, the whole run and a recent window with estimated P, I and D; tapping it opens a
+ * full-screen profile editor with the controls. The N1050 reports only its total output (MV), so:
+ *   P = 100 (SP - PV) / band,  D = -100 Dt dPV/dt / band,  I = MV - P - D,  band = Pb% of pb_span.
+ * I absorbs the error of the other two and is left out while the output is pinned at 0 or 100 %.
+ * Series are told apart by dash pattern and end labels as well as colour.
  */
 const MAX_STEPS = 32;
 const MAX_TOTAL_S = 12 * 3600;
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const line1 = (color, dash) => `stroke="${color}" stroke-width="1"${dash ? ` stroke-dasharray="${dash}"` : ""}`;
+const STYLE = {
+  sp: line1("#E69F00", "10 8"), pv: line1("#56B4E9"), p: line1("#fff"),
+  i: line1("#F0E442", "12 4 2 4"), d: line1("#56B4E9", "3 3"),
+};
+const key = (st, label) => `<span><svg viewBox="0 0 36 12"><path d="M0 6H36" fill="none" ${st}/></svg>${label}</span>`;
+// value of a step-held series [{t, v}] (sorted by t) at time t
+const sample = (arr, times) => {
+  let j = -1;
+  return times.map((t) => {
+    while (j + 1 < arr.length && arr[j + 1].t <= t) j++;
+    return j < 0 ? NaN : arr[j].v;
+  });
+};
+// SVG polylines, broken at non-finite values
+const poly = (pts, X, Y, st) => {
+  let out = "", run = [];
+  const flush = () => { if (run.length > 1) out += `<polyline fill="none" points="${run.join(" ")}" ${st}/>`; run = []; };
+  for (const [x, y] of pts) {
+    if (Number.isFinite(x) && Number.isFinite(y)) run.push(`${X(x).toFixed(1)},${Y(y).toFixed(1)}`);
+    else flush();
+  }
+  flush();
+  return out;
+};
+const text = (x, y, t, anchor = "end", color = "#aaa") => `<text x="${x}" y="${y}" fill="${color}" font-size="10" text-anchor="${anchor}">${t}</text>`;
+const niceStep = (span, n) => [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500].find((s) => span / s <= n) || 1000;
 const fmtT = (s) => {
   s = Math.max(0, Math.round(s));
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
@@ -29,7 +60,8 @@ class N1050ProfileCard extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._rows = [{ t: 100, r: 10, h: 10 }];
     this._dirty = false;
-    this._hist = { pv: [], sp: [] };
+    this._hist = { pv: [], sp: [], mv: [], state: [] };
+    this._sig = "";
     this._lastFetch = 0;
     this._fetching = false;
     this._unsub = null;
@@ -44,7 +76,8 @@ class N1050ProfileCard extends HTMLElement {
     this._cfg = {
       hard_max: 750,
       min_sp: 20,
-      history_minutes: 30,
+      recent_minutes: 30,
+      pb_span: 1520,
       ...cfg,
       ent: {
         pv: e("sensor", "pv"), sp: e("sensor", "sp"), mv: e("sensor", "mv"),
@@ -53,23 +86,23 @@ class N1050ProfileCard extends HTMLElement {
         profile: e("sensor", "profile"), step: e("sensor", "step"),
         elapsed: e("sensor", "elapsed"), remaining: e("sensor", "remaining"),
         deadman: e("sensor", "deadman_expiry"),
+        pb: e("sensor", "pid_pb"), ir: e("sensor", "pid_ir"), dt: e("sensor", "pid_dt"),
         ...(cfg.entities || {}),
       },
     };
     if (!this._built) this._build();
   }
 
-  getCardSize() { return 9; }
+  getCardSize() { return 12; }
 
   set hass(h) {
-    const first = !this._hass;
     this._hass = h;
     if (!this._cfg) return;
-    if (first) this._subscribe();
+    if (!this._unsub) this._subscribe();
     this._syncProfile(this._val("profile"));
-    this._renderLive();
-    const now = Date.now();
-    if (now - this._lastFetch > 10000) this._fetchHistory();
+    const sig = Object.keys(this._cfg.ent).map((k) => this._val(k)).join("|");
+    if (sig !== this._sig) { this._sig = sig; this._renderLive(); }
+    if (Date.now() - this._lastFetch > 10000) this._fetchHistory();
   }
 
   disconnectedCallback() {
@@ -146,62 +179,98 @@ class N1050ProfileCard extends HTMLElement {
     this.shadowRoot.innerHTML = `
 <style>
 :host{display:block}
-.card{background:#000;color:#fff;border:1px solid #444;border-radius:12px;padding:16px;font:14px system-ui,sans-serif}
-.top{display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap}
-.state{font-size:44px;font-weight:700;letter-spacing:.04em;line-height:1.1}
-.sub{color:#9a9a9a}.stat{min-width:84px}.stat small{display:block;color:#9a9a9a}
-.big{font-size:30px;font-variant-numeric:tabular-nums}
-.fault{display:none;margin:12px 0;padding:10px 12px;border:3px double #fff;font-size:18px;font-weight:700}
+*{box-sizing:border-box}
+.card{background:#000;color:#fff;border:1px solid #444;border-radius:12px;padding:14px;font:14px system-ui,sans-serif;cursor:pointer}
+.row{display:flex;gap:8px;justify-content:space-between;align-items:flex-end;flex-wrap:wrap}
+.state{font-size:30px;font-weight:700;letter-spacing:.04em;line-height:1.2}
+.dim{color:#aaa;font-size:12px}
+.v{font-size:24px;font-variant-numeric:tabular-nums}
+.g{font-size:17px;color:#fff}
+.sec{border-top:1px solid #444;margin-top:12px;padding-top:10px}
+.fault{display:none;margin:10px 0;padding:10px 12px;border:3px double #fff;font-size:18px;font-weight:700}
 .fault.on{display:block}
-svg.chart{width:100%;height:auto;display:block;margin:12px 0;background:#0a0a0a;border:1px solid #444}
-.legend{display:flex;gap:18px;flex-wrap:wrap;color:#9a9a9a;font-size:12px}
-.legend svg{width:44px;height:10px;margin-right:6px;vertical-align:middle}
-table{width:100%;border-collapse:collapse;margin-top:10px}
-th,td{padding:4px 6px;text-align:left;border-bottom:1px solid #444}
-th{color:#9a9a9a;font-weight:500;font-size:12px}
-input{width:76px;background:#000;color:#fff;border:1px solid #9a9a9a;border-radius:4px;padding:4px;font:inherit}
+svg.chart{width:100%;height:auto;display:block}
+svg.chart polyline{vector-effect:non-scaling-stroke}
+.leg{display:flex;gap:14px;font-size:12px;color:#aaa;align-items:center;margin-top:6px;flex-wrap:wrap}
+.leg svg{width:36px;height:12px;vertical-align:middle;margin-right:5px}
+table{width:100%;border-collapse:collapse;margin-top:8px}
+th,td{padding:6px 3px;text-align:left;border-bottom:1px solid #333}
+th{color:#aaa;font-weight:500;font-size:12px}
+tr.cur td:first-child{font-weight:700}
+tr.cur td:first-child::before{content:"▶"}
+td.acts{white-space:nowrap;text-align:right}
+input{width:100%;max-width:90px;background:#000;color:#fff;border:1px solid #999;border-radius:6px;padding:9px 6px;font:16px system-ui,sans-serif}
 input.bad{border:2px solid #fff;outline:2px dashed #E69F00}
-button{background:#000;color:#fff;border:2px solid #fff;border-radius:6px;padding:8px 14px;font:inherit;cursor:pointer}
-button:disabled{opacity:.4;cursor:not-allowed}
+button{background:#000;color:#fff;border:2px solid #fff;border-radius:8px;padding:12px 14px;font:16px system-ui,sans-serif;cursor:pointer}
+button:disabled{opacity:.35;cursor:not-allowed}
 button.pri{background:#fff;color:#000;font-weight:700}
 button.stop{border-style:dashed;font-weight:700}
-button.sm{padding:2px 8px;border-width:1px}
-.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
-.note{color:#9a9a9a;font-size:12px;margin-top:8px}
-.errs{color:#fff;font-size:13px;margin-top:8px}
-dialog{background:#000;color:#fff;border:3px double #fff;border-radius:8px;padding:18px;max-width:380px}
+button.sm{padding:6px 8px;border-width:1px;font-size:14px}
+dialog{background:#000;color:#fff;font:14px system-ui,sans-serif}
+#full{width:100vw;height:100vh;height:100dvh;max-width:100vw;max-height:100dvh;margin:0;padding:0;border:0}
+#full[open]{display:flex;flex-direction:column}
+.bar{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid #444}
+.bar b{font-size:17px;flex:1}
+.body{flex:1;overflow:auto;padding:12px 14px;width:100%;max-width:760px;margin:0 auto}
+.foot{display:flex;gap:10px;padding:12px 14px calc(12px + env(safe-area-inset-bottom));border-top:1px solid #444;width:100%;max-width:760px;margin:0 auto}
+.foot button{flex:1}
+.errs{font-size:13px;margin-top:8px}
+#dlg{border:3px double #fff;border-radius:8px;padding:18px;max-width:380px}
 dialog::backdrop{background:rgba(0,0,0,.7)}
 </style>
-<div class="card">
-  <div class="top">
-    <div><div class="sub">N1050 oven</div><div class="state" id="state"></div><div class="sub" id="stepinfo"></div></div>
-    <div class="stat"><small>PV</small><span class="big" id="pv"></span></div>
-    <div class="stat"><small>SP</small><span class="big" id="sp"></span></div>
-    <div class="stat"><small>Output</small><span class="big" id="mv"></span></div>
-    <div class="stat"><small>Remaining</small><span class="big" id="rem"></span></div>
-    <div class="stat"><small>Deadman</small><span class="big" id="dm"></span></div>
+<div class="card" id="card" tabindex="0" role="button" aria-label="Open kiln profile">
+  <div class="row">
+    <div><div class="dim">Kiln</div><div class="state" id="state"></div><div class="dim" id="stepinfo"></div></div>
+    <div style="font-size:22px;align-self:center">⤢</div>
   </div>
   <div class="fault" id="fault"></div>
-  <svg class="chart" id="chart" viewBox="0 0 700 300" role="img" aria-label="Temperature versus time"></svg>
-  <div class="legend">
-    <span><svg viewBox="0 0 44 10"><line x1="0" y1="5" x2="44" y2="5" stroke="#E69F00" stroke-width="2" stroke-dasharray="8 5"/></svg>Plan (dashed)</span>
-    <span><svg viewBox="0 0 44 10"><line x1="0" y1="5" x2="44" y2="5" stroke="#fff" stroke-width="1"/></svg>SP (thin)</span>
-    <span><svg viewBox="0 0 44 10"><line x1="0" y1="5" x2="44" y2="5" stroke="#56B4E9" stroke-width="4"/></svg>PV (thick)</span>
+  <div class="sec"><div class="dim">Whole run: setpoint and actual</div>
+    <svg class="chart" id="run" viewBox="0 0 340 170" role="img" aria-label="Setpoint and temperature over the run"></svg>
+    <div class="leg">${key(STYLE.sp, "SP")}${key(STYLE.pv, "PV")}</div>
   </div>
-  <table><thead><tr><th>#</th><th>Target °C</th><th>Ramp min</th><th>Hold min</th><th></th></tr></thead><tbody id="rows"></tbody></table>
-  <div class="errs" id="errs"></div>
-  <div class="note" id="info"></div>
-  <div class="row">
-    <button class="sm" id="add">+ Add step</button><span style="flex:1"></span>
-    <button id="load">Load</button><button class="pri" id="start">▶ Start</button>
-    <button class="stop" id="abort">■ Abort</button><button id="clear">Clear fault</button>
+  <div class="sec">
+    <div class="row">
+      <div><div class="dim">PV</div><div class="v" id="pv"></div></div>
+      <div><div class="dim">SP</div><div class="v" id="sp"></div></div>
+      <div><div class="dim">Output</div><div class="v" id="mv"></div></div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <div class="dim">Pb <span class="g" id="pb"></span></div><div class="dim">Ir <span class="g" id="ir"></span></div><div class="dim">Dt <span class="g" id="dt"></span></div>
+    </div>
+    <div class="dim" style="margin-top:10px" id="rtitle"></div>
+    <svg class="chart" id="recent" viewBox="0 0 340 300" role="img" aria-label="Recent setpoint, temperature and estimated PID terms"></svg>
+    <div class="leg">${key(STYLE.sp, "SP")}${key(STYLE.pv, "PV")}${key(STYLE.p, "P est.")}${key(STYLE.i, "I est.")}${key(STYLE.d, "D est.")}</div>
+    <div class="dim" id="pidnote"></div>
   </div>
-  <div class="note" id="msg"></div>
 </div>
-<dialog id="dlg"><div id="dt" style="font-size:20px;font-weight:700"></div><p id="dmsg"></p>
+<dialog id="full">
+  <div class="bar"><button class="sm" id="close" aria-label="Close">✕</button><b>Kiln profile</b><span id="state2"></span></div>
+  <div class="body">
+    <div class="row">
+      <div><div class="dim">PV</div><div class="v" id="pv2"></div></div>
+      <div><div class="dim">SP</div><div class="v" id="sp2"></div></div>
+      <div><div class="dim">Output</div><div class="v" id="mv2"></div></div>
+      <div><div class="dim">Remaining</div><div class="v" id="rem"></div></div>
+      <div><div class="dim">Deadman</div><div class="v" id="dm"></div></div>
+    </div>
+    <div class="fault" id="fault2"></div>
+    <button class="sm" id="clear" style="display:none">Clear fault</button>
+    <svg class="chart" id="run2" viewBox="0 0 340 190" style="margin-top:10px" role="img" aria-label="Setpoint and temperature over the run"></svg>
+    <table><thead><tr><th>#</th><th>Target °C</th><th>Ramp min</th><th>Hold min</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+    <div class="row" style="margin-top:12px;align-items:center"><button class="sm" id="add">+ Add step</button><span class="dim" id="info"></span></div>
+    <div class="errs" id="errs"></div>
+    <div class="dim" id="msg" style="margin-top:8px"></div>
+  </div>
+  <div class="foot"><button id="load">Load</button><button class="pri" id="start">▶ Start</button><button class="stop" id="abort">■ Abort</button></div>
+</dialog>
+<dialog id="dlg"><div id="dt_title" style="font-size:20px;font-weight:700"></div><p id="dmsg"></p>
   <div class="row"><button id="dno">Cancel</button><button class="pri" id="dyes"></button></div></dialog>`;
     const $ = (id) => this.shadowRoot.getElementById(id);
     this.$ = $;
+    const open = () => { if (!$("full").open) $("full").showModal(); };
+    $("card").onclick = open;
+    $("card").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
+    $("close").onclick = () => $("full").close();
     $("add").onclick = () => { this._dirty = true; this._rows.push({ t: 100, r: 10, h: 10 }); this._renderTable(); };
     $("load").onclick = () => this._load();
     $("start").onclick = () => this._confirmStart();
@@ -214,7 +283,7 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
 
   _confirm(action, html, fn) {
     const $ = this.$;
-    $("dt").textContent = `Confirm: ${action}`;
+    $("dt_title").textContent = `Confirm: ${action}`;
     $("dmsg").innerHTML = html;
     $("dyes").textContent = action;
     $("dyes").onclick = () => { $("dlg").close(); fn(); };
@@ -251,7 +320,7 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
       const tr = document.createElement("tr");
       const cell = (k, val) => `<td><input data-i="${i}" data-k="${k}" type="number" step="any" value="${esc(val)}" class="${v.bad.has(`${i}${k}`) ? "bad" : ""}"></td>`;
       tr.innerHTML = `<td>${i + 1}</td>${cell("t", x.t)}${cell("r", x.r)}${cell("h", x.h)}
-        <td><button class="sm" data-a="up" data-i="${i}">↑</button> <button class="sm" data-a="dn" data-i="${i}">↓</button> <button class="sm" data-a="rm" data-i="${i}">×</button></td>`;
+        <td class="acts"><button class="sm" data-a="up" data-i="${i}">↑</button> <button class="sm" data-a="dn" data-i="${i}">↓</button> <button class="sm" data-a="rm" data-i="${i}">×</button></td>`;
       tb.appendChild(tr);
     });
     tb.querySelectorAll("input").forEach((el) => {
@@ -272,6 +341,12 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
       };
     });
     this._refreshValidation();
+    this._markStep();
+  }
+
+  _markStep() {
+    const step = this._state() === "RUNNING" ? this._num("step") : null;
+    this.shadowRoot.querySelectorAll("#rows tr").forEach((tr, i) => tr.classList.toggle("cur", i + 1 === step));
   }
 
   _refreshValidation() {
@@ -290,111 +365,198 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
     const $ = this.$;
     const st = this._state();
     const icon = { RUNNING: "▶", PREFLIGHT: "⌛", IDLE: "■", DONE: "✓", FAULT: "⚠" }[st] || "?";
-    $("state").textContent = `${icon} ${st}`;
-    const step = this._num("step"), phase = this._val("phase");
+    $("state").textContent = $("state2").textContent = `${icon} ${st}`;
+    const step = this._num("step"), phase = this._val("phase"), rem = this._num("remaining");
     const n = this._plan ? this._plan.length : 0;
-    $("stepinfo").textContent = st === "RUNNING" && step ? `Step ${step} of ${n} · ${phase}` : "";
-    const f1 = (v, u) => (v === null ? "–" : `${v.toFixed(1)}${u}`);
-    $("pv").textContent = f1(this._num("pv"), "°");
-    $("sp").textContent = f1(this._num("sp"), "°");
-    $("mv").textContent = f1(this._num("mv"), "%");
-    const rem = this._num("remaining");
-    $("rem").textContent = st === "RUNNING" && rem !== null ? fmtT(rem) : "–";
+    const left = st === "RUNNING" && rem !== null ? fmtT(rem) : "–";
+    $("stepinfo").textContent = st === "RUNNING" && step ? `Step ${step} of ${n} · ${phase} · ${left} left` : "";
+    const f = (v, u, d = 1) => (v === null ? "–" : `${v.toFixed(d)}${u}`);
+    $("pv").textContent = $("pv2").textContent = f(this._num("pv"), "°");
+    $("sp").textContent = $("sp2").textContent = f(this._num("sp"), "°");
+    $("mv").textContent = $("mv2").textContent = f(this._num("mv"), "%");
+    $("pb").textContent = f(this._num("pb"), "%");
+    $("ir").textContent = f(this._num("ir"), " /min", 2);
+    $("dt").textContent = f(this._num("dt"), " s", 0);
+    $("rem").textContent = left;
     const dm = this._num("deadman");
     $("dm").textContent = st === "RUNNING" && dm !== null ? `${dm} s` : "–";
-    const fa = $("fault");
-    const reason = this._val("fault");
-    fa.classList.toggle("on", st === "FAULT");
-    if (st === "FAULT") fa.textContent = `⚠ FAULT: ${reason || "unknown"}`;
+    for (const id of ["fault", "fault2"]) {
+      $(id).classList.toggle("on", st === "FAULT");
+      $(id).textContent = st === "FAULT" ? `⚠ FAULT: ${this._val("fault") || "unknown"}` : "";
+    }
+    $("clear").style.display = st === "FAULT" ? "" : "none";
     const err = this._val("error");
     if (err && err !== "unknown" && err !== "") this._msg(err);
     const busy = st === "RUNNING" || st === "PREFLIGHT";
     $("start").disabled = st !== "IDLE";
     $("abort").disabled = !busy;
-    $("clear").disabled = st !== "FAULT";
     $("load").disabled = busy || this._validate().errs.length > 0;
+    this._markStep();
     this._renderChart();
   }
 
-  // ---------- history + chart ----------
+  // ---------- history + charts ----------
   _runStartMs() {
-    const st = this._state();
     const el = this._num("elapsed");
-    if ((st === "RUNNING") && el !== null) return Date.now() - el * 1000;
-    return null;
+    return this._state() === "RUNNING" && el !== null ? Date.now() - el * 1000 : null;
   }
   async _fetchHistory() {
     if (this._fetching || !this._hass) return;
     this._fetching = true;
     this._lastFetch = Date.now();
     try {
-      const start = this._runStartMs() ?? Date.now() - this._cfg.history_minutes * 60000;
-      const ids = [this._cfg.ent.pv, this._cfg.ent.sp];
+      const recent = Date.now() - this._cfg.recent_minutes * 60000;
+      const start = Math.min(this._runStartMs() ?? recent, recent);
+      const keys = ["pv", "sp", "mv", "state"];
       const res = await this._hass.callWS({
         type: "history/history_during_period",
         start_time: new Date(start - 5000).toISOString(),
         end_time: new Date().toISOString(),
-        entity_ids: ids, minimal_response: true, no_attributes: true, significant_changes_only: false,
+        entity_ids: keys.map((k) => this._cfg.ent[k]), minimal_response: true, no_attributes: true, significant_changes_only: false,
       });
-      const conv = (id) => (res[id] || []).map((p) => ({
-        t: (p.lu !== undefined ? p.lu * 1000 : new Date(p.last_updated || p.lc * 1000).getTime()),
-        v: parseFloat(p.s !== undefined ? p.s : p.state),
-      })).filter((p) => Number.isFinite(p.v) && Number.isFinite(p.t));
-      this._hist = { pv: conv(ids[0]), sp: conv(ids[1]), start };
-    } catch (e) { /* chart still shows plan and current values */ }
+      const hist = {};
+      for (const k of keys) {
+        hist[k] = (res[this._cfg.ent[k]] || []).map((p) => {
+          const raw = p.s !== undefined ? p.s : p.state;
+          return {
+            t: p.lu !== undefined ? p.lu * 1000 : p.lc !== undefined ? p.lc * 1000 : Date.parse(p.last_updated),
+            v: k === "state" ? raw : parseFloat(raw), // unavailable stays NaN: a gap, not a held value
+          };
+        }).filter((p) => Number.isFinite(p.t));
+      }
+      this._hist = hist;
+    } catch (e) { /* charts still show the plan */ }
     this._fetching = false;
     this._renderChart();
   }
+  // history plus the current value, sampled on a time grid
+  _series(key, times) {
+    const now = times[times.length - 1];
+    const cur = key === "state" ? this._state() : this._num(key) ?? NaN;
+    return sample([...this._hist[key], { t: now, v: cur }], times);
+  }
+  _grid(from, to) {
+    const n = Math.max(2, Math.min(600, Math.round((to - from) / 2000)));
+    return Array.from({ length: n + 1 }, (_, i) => (i === n ? to : from + ((to - from) * i) / n));
+  }
 
   _renderChart() {
-    if (!this._built) return;
-    const svg = this.$("chart");
-    const W = 700, H = 300, L = 50, R = 690, T = 20, B = 260;
-    const run = this._runStartMs();
-    const t0 = run ?? (this._hist.start || Date.now() - this._cfg.history_minutes * 60000);
+    if (!this._built || !this._hass) return;
     const now = Date.now();
-    const mins = (ms) => (ms - t0) / 60000;
+    this._renderRun("run", 170, now);
+    this._renderRun("run2", 190, now);
+    this._renderRecent(now);
+  }
 
-    // planned curve (minutes from run start); ramp origin = first PV sample or current PV
+  // whole run: SP is what happened up to now, then what the profile says
+  _renderRun(id, H, now) {
+    const svg = this.$(id);
+    const L = 30, R = 328, B = H - 16;
+    const run = this._runStartMs();
+    const plan = this._plan && this._plan.length ? this._plan : null;
+    let times = [], pvH = [], spH = [], nowM = null;
+    if (run !== null) {
+      times = this._grid(run, now);
+      nowM = (now - run) / 60000;
+      const mins = times.map((t) => (t - run) / 60000);
+      pvH = this._series("pv", times).map((v, i) => [mins[i], v]);
+      spH = this._series("sp", times).map((v, i) => [mins[i], v]);
+    }
     const pts = [];
-    let planEnd = 0;
-    const pv0 = (this._hist.pv[0] && this._hist.pv[0].v) ?? this._num("pv") ?? this._cfg.min_sp;
-    if (this._plan && this._plan.length) {
-      let t = 0, from = pv0;
-      pts.push([0, from]);
-      for (const s of this._plan) {
+    if (plan) {
+      let t = 0;
+      const first = pvH.find(([, v]) => Number.isFinite(v));
+      pts.push([0, first ? first[1] : this._num("pv") ?? this._cfg.min_sp]);
+      for (const s of plan) {
         t += s.r; pts.push([t, s.t]);
         t += s.h; pts.push([t, s.t]);
-        from = s.t;
       }
-      planEnd = t;
     }
-    const tEnd = Math.max(planEnd, mins(now), 5) * 1.03;
-    const tMax = this._cfg.hard_max * 1.1;
-    const X = (m) => L + (m / tEnd) * (R - L);
-    const Y = (c) => B - ((c - 0) / tMax) * (B - T);
-    const line = (arr, attrs) => {
-      const p = arr.filter(([m]) => m >= -0.1).map(([m, c]) => `${X(m).toFixed(1)},${Y(c).toFixed(1)}`).join(" ");
-      return p ? `<polyline fill="none" points="${p}" ${attrs}/>` : "";
-    };
-    let g = `<g stroke="#333"><line x1="${L}" y1="${T}" x2="${L}" y2="${B}"/><line x1="${L}" y1="${B}" x2="${R}" y2="${B}"/></g>`;
-    const yStep = tMax > 400 ? 100 : 50;
-    for (let c = 0; c <= tMax; c += yStep)
-      g += `<line x1="${L}" y1="${Y(c)}" x2="${R}" y2="${Y(c)}" stroke="#333" stroke-dasharray="2 6"/><text x="${L - 6}" y="${Y(c) + 4}" fill="#9a9a9a" font-size="11" text-anchor="end">${c}</text>`;
-    const xs = tEnd > 120 ? 30 : tEnd > 40 ? 10 : 5;
-    for (let m = 0; m <= tEnd; m += xs)
-      g += `<text x="${X(m)}" y="${B + 18}" fill="#9a9a9a" font-size="11" text-anchor="middle">${m}${m + xs > tEnd ? " min" : ""}</text>`;
-    g += `<line x1="${L}" y1="${Y(this._cfg.hard_max)}" x2="${R}" y2="${Y(this._cfg.hard_max)}" stroke="#fff" stroke-dasharray="1 4"/>`
-      + `<text x="${R - 2}" y="${Y(this._cfg.hard_max) - 5}" fill="#fff" font-size="11" text-anchor="end">hard max ${this._cfg.hard_max}°</text>`;
-    g += line(pts, 'stroke="#E69F00" stroke-width="2" stroke-dasharray="8 5"');
-    const hist = (a) => a.map((p) => [mins(p.t), p.v]);
-    const spH = hist(this._hist.sp), pvH = hist(this._hist.pv);
-    const sp = this._num("sp"), pv = this._num("pv");
-    if (sp !== null) spH.push([mins(now), sp]);
-    if (pv !== null) pvH.push([mins(now), pv]);
-    g += line(spH, 'stroke="#fff" stroke-width="1"');
-    g += line(pvH, 'stroke="#56B4E9" stroke-width="4"');
-    if (run !== null) g += `<line x1="${X(mins(now))}" y1="${T}" x2="${X(mins(now))}" y2="${B}" stroke="#fff" stroke-dasharray="1 3"/><text x="${X(mins(now)) + 4}" y="${T + 12}" fill="#fff" font-size="11">now</text>`;
+    let ahead = pts;
+    if (nowM !== null) {
+      const i = pts.findIndex(([m]) => m > nowM);
+      ahead = [];
+      if (i > 0) {
+        const [m0, c0] = pts[i - 1], [m1, c1] = pts[i];
+        ahead = [[nowM, c0 + ((c1 - c0) * (nowM - m0)) / (m1 - m0)], ...pts.slice(i)];
+      }
+    }
+    const all = [...pts, ...pvH, ...spH].map((p) => p[1]).filter(Number.isFinite);
+    if (!all.length) { svg.innerHTML = text(170, H / 2, "No profile loaded", "middle"); return; }
+    const xEnd = Math.max(pts.length ? pts[pts.length - 1][0] : 0, nowM ?? 0, 5);
+    const step = niceStep(Math.max(...all) * 1.1, 4);
+    const yMax = Math.ceil((Math.max(...all) * 1.05) / step) * step || step;
+    const X = (m) => L + (m / xEnd) * (R - L);
+    const Y = (c) => B - (c / yMax) * (B - 8);
+    let g = "";
+    for (let c = 0; c <= yMax; c += step) g += `<path d="M${L} ${Y(c)}H${R}" stroke="#333"/>` + text(L - 4, Y(c) + 3, c);
+    const xStep = niceStep(xEnd, 5);
+    for (let m = 0; m <= xEnd; m += xStep) g += text(X(m), H - 3, m + (m + xStep > xEnd ? " min" : ""), "middle");
+    g += poly(pvH, X, Y, STYLE.pv);
+    g += poly([...spH, ...ahead], X, Y, STYLE.sp);
+    if (nowM !== null) g += `<path d="M${X(nowM)} 6V${B}" stroke="#fff" stroke-dasharray="1 3"/>` + text(X(nowM) + 3, 14, "now", "start");
+    svg.innerHTML = g;
+  }
+
+  // P, I, D in % of output, estimated; only while the profile was running
+  _terms(times, pv, sp) {
+    const pb = this._num("pb"), dt = this._num("dt") ?? 0;
+    const none = times.map(() => NaN);
+    if (!(pb > 0)) return { p: none, i: none, d: none };
+    const band = (pb / 100) * this._cfg.pb_span;
+    const mv = this._series("mv", times), state = this._series("state", times);
+    const stepS = (times[1] - times[0]) / 1000;
+    const k = Math.max(1, Math.round(10 / stepS)); // slope over about 10 s
+    const run = (i) => state[i] === "RUNNING";
+    const p = times.map((_, i) => (run(i) ? (100 * (sp[i] - pv[i])) / band : NaN));
+    const d = times.map((_, i) => (run(i) && i >= k ? (-100 * dt * (pv[i] - pv[i - k])) / (k * stepS) / band : NaN));
+    const integ = times.map((_, i) => (mv[i] > 0.5 && mv[i] < 99.5 ? mv[i] - p[i] - d[i] : NaN));
+    return { p, i: integ, d };
+  }
+
+  _renderRecent(now) {
+    const svg = this.$("recent");
+    const W = this._cfg.recent_minutes;
+    const pb = this._num("pb");
+    this.$("rtitle").textContent = `Last ${W} min: °C (left), P I D % (right)`;
+    this.$("pidnote").textContent = pb === null ? "P, I, D need the Pb, Ir and Dt sensors (update the firmware)."
+      : pb === 0 ? "Pb is 0 (on/off control): there are no P, I, D terms." : "";
+    const L = 30, R = 306, T = 8, B = 282, H = 300;
+    const times = this._grid(now - W * 60000, now);
+    const pv = this._series("pv", times), sp = this._series("sp", times);
+    const terms = this._terms(times, pv, sp);
+    const temps = [...pv, ...sp].filter(Number.isFinite);
+    const clamp = (v) => Math.max(-100, Math.min(200, v));
+    const pct = [...terms.p, ...terms.i, ...terms.d].filter(Number.isFinite).map(clamp);
+    const X = (t) => L + ((t - times[0]) / (W * 60000)) * (R - L);
+    let g = "";
+    const xStep = niceStep(W, 3);
+    for (let m = 0; m <= W; m += xStep) g += text(X(now - m * 60000), H - 4, m ? `-${m}` : "now", m ? "middle" : "end");
+    const lab = [];
+    if (temps.length) {
+      const lo0 = Math.min(...temps), hi0 = Math.max(...temps), span = Math.max(hi0 - lo0, 10);
+      // with terms on the graph, keep the temperatures in the upper part
+      const lo = lo0 - span * (pct.length ? 1.3 : 0.1), hi = hi0 + span * 0.05;
+      const Y = (c) => B - ((c - lo) / (hi - lo)) * (B - T);
+      const step = niceStep(span, 3);
+      for (let c = Math.ceil((lo0 - step) / step) * step; c <= hi; c += step) g += text(L - 4, Y(c) + 3, c);
+      g += poly(times.map((t, i) => [t, pv[i]]), X, Y, STYLE.pv);
+      g += poly(times.map((t, i) => [t, sp[i]]), X, Y, STYLE.sp);
+    } else g += text(170, H / 2, "No data yet", "middle");
+    if (pct.length) {
+      const lo = Math.min(-40, Math.floor(Math.min(...pct) / 40) * 40), hi = Math.max(120, Math.ceil(Math.max(...pct) / 40) * 40);
+      const Y = (v) => B - ((v - lo) / (hi - lo)) * (B - T);
+      for (let v = lo; v <= hi; v += 40) g += `<path d="M${L} ${Y(v)}H${R}" stroke="${v ? "#2a2a2a" : "#777"}"/>` + text(R + 4, Y(v) + 3, `${v}%`, "start");
+      for (const [name, label] of [["i", "I"], ["p", "P"], ["d", "D"]]) {
+        const vals = terms[name].map(clamp);
+        g += poly(times.map((t, i) => [t, vals[i]]), X, Y, STYLE[name]);
+        const last = vals[vals.length - 1];
+        if (Number.isFinite(last)) lab.push({ label, y: Y(last) });
+      }
+      // end labels, spread so they do not sit on each other
+      lab.sort((a, b) => a.y - b.y);
+      lab.forEach((l, i) => { l.ty = Math.max(l.y - 3, i ? lab[i - 1].ty + 11 : 10); g += text(R - 3, l.ty, l.label, "end", "#fff"); });
+    }
     svg.innerHTML = g;
   }
 }

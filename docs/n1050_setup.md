@@ -38,9 +38,13 @@ node: kiln       # ESPHome node name, '-' as '_': services are esphome.kiln_star
 entity_prefix: garage_kiln   # HA prefixes the area: sensor.garage_kiln_pv etc.
 hard_max: 750          # keep equal to the firmware
 min_sp: 20
+recent_minutes: 30   # window of the lower graph
+pb_span: 1520        # input span in deg C for the P and D estimates (type K)
 ```
 3. Entity ids are assumed `sensor.<entity_prefix, default node>_pv`, `_sp`, `_mv`, `_profile_state`, `_profile_phase`, `_fault_reason`, `_last_error`, `_profile`,
-`_step`, `_elapsed`, `_remaining`, `_deadman_expiry`. If HA names them differently, override with `entities: {pv: sensor.xyz, ...}`.
+`_step`, `_elapsed`, `_remaining`, `_deadman_expiry`, `_pid_pb`, `_pid_ir`, `_pid_dt`. If HA names them differently, override with `entities: {pv: sensor.xyz, ...}`.
+   Tap the card for the full-screen editor and controls. P, I and D on the lower graph are estimates (the N1050 reports only
+   its total output): P and D from SP, PV, Pb and Dt; I = output - P - D, omitted while the output is at 0 or 100 %.
 4. Start and Abort ask for confirmation in the card only; HA scripts calling the services bypass it.
 5. Plan comes from `sensor.<node>_profile` (compact `target:ramp_s:hold_s;...`, seconds) or, if over 250 chars, from the event `esphome.<node>_profile`.
 

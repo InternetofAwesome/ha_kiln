@@ -146,6 +146,40 @@ sensor:
     register_type: holding
     value_type: U_WORD
     internal: true
+  # N1050 tuning terms, read only; the card estimates P and D from them
+  - platform: modbus_controller
+    modbus_controller_id: oven_mb
+    name: "PID Pb"
+    address: 22
+    register_type: holding
+    value_type: S_WORD
+    unit_of_measurement: "%"
+    accuracy_decimals: 1
+    skip_updates: 10
+    filters:
+      - multiply: 0.1
+  # N1050 tuning terms, read only; the card estimates P and D from them
+  - platform: modbus_controller
+    modbus_controller_id: oven_mb
+    name: "PID Ir"
+    address: 20
+    register_type: holding
+    value_type: S_WORD
+    unit_of_measurement: "/min"
+    accuracy_decimals: 2
+    skip_updates: 10
+    filters:
+      - multiply: 0.01
+  # N1050 tuning terms, read only; the card estimates P and D from them
+  - platform: modbus_controller
+    modbus_controller_id: oven_mb
+    name: "PID Dt"
+    address: 21
+    register_type: holding
+    value_type: S_WORD
+    unit_of_measurement: "s"
+    accuracy_decimals: 0
+    skip_updates: 10
   - platform: wifi_signal
     name: "WiFi Signal Strength"
     update_interval: 60s
