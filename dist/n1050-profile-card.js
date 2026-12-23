@@ -9,12 +9,13 @@
  *   # optional: entity_prefix: kiln   (default = node)
  *   # optional: entities: {pv: sensor.x, sp: sensor.y, ...}
  *   # optional: recent_minutes: 30    (window of the lower graph)
- *   # optional: pb_span: 1520         (input span in deg C, used to estimate P and D; 1520 = type K)
+ *   # optional: pb_span: 1520         (input span in deg C, used to estimate P; 1520 = type K)
  *
- * The card shows state, the whole run and a recent window with estimated P, I and D; tapping it opens a
+ * The card shows state, the whole run and a recent window with estimated P and I; tapping it opens a
  * full-screen profile editor with the controls. The N1050 reports only its total output (MV), so:
- *   P = 100 (SP - PV) / band,  D = -100 Dt dPV/dt / band,  I = MV - P - D,  band = Pb% of pb_span.
- * I absorbs the error of the other two and is left out while the output is pinned at 0 or 100 %.
+ *   P = 100 (SP - PV) / band,  I = MV - P,  band = Pb% of pb_span.
+ * I is left out while the output is pinned at 0 or 100 %. With Dt above 0 the N1050's D also reacts to SP steps
+ * and cannot be estimated, so the I trace is labelled "I+D".
  * Series are told apart by dash pattern and end labels as well as colour.
  */
 const MAX_STEPS = 32;
@@ -24,9 +25,9 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 const line1 = (color, dash) => `stroke="${color}" stroke-width="1"${dash ? ` stroke-dasharray="${dash}"` : ""}`;
 const STYLE = {
   sp: line1("#E69F00", "10 8"), pv: line1("#56B4E9"), p: line1("#fff"),
-  i: line1("#F0E442", "12 4 2 4"), d: line1("#56B4E9", "3 3"),
+  i: line1("#F0E442", "12 4 2 4"),
 };
-const key = (st, label) => `<span><svg viewBox="0 0 36 12"><path d="M0 6H36" fill="none" ${st}/></svg>${label}</span>`;
+const key = (st, label, id) => `<span${id ? ` id="${id}"` : ""}><svg viewBox="0 0 36 12"><path d="M0 6H36" fill="none" ${st}/></svg>${label}</span>`;
 // value of a step-held series [{t, v}] (sorted by t) at time t
 const sample = (arr, times) => {
   let j = -1;
@@ -239,7 +240,7 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
     </div>
     <div class="dim" style="margin-top:10px" id="rtitle"></div>
     <svg class="chart" id="recent" viewBox="0 0 340 300" role="img" aria-label="Recent setpoint, temperature and estimated PID terms"></svg>
-    <div class="leg">${key(STYLE.sp, "SP")}${key(STYLE.pv, "PV")}${key(STYLE.p, "P est.")}${key(STYLE.i, "I est.")}${key(STYLE.d, "D est.")}</div>
+    <div class="leg">${key(STYLE.sp, "SP")}${key(STYLE.pv, "PV")}${key(STYLE.p, "P est.")}${key(STYLE.i, "I est.", "li")}</div>
     <div class="dim" id="pidnote"></div>
   </div>
 </div>
@@ -500,34 +501,35 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
 
   // P, I, D in % of output, estimated; only while the profile was running
   _terms(times, pv, sp) {
-    const pb = this._num("pb"), dt = this._num("dt") ?? 0;
+    const pb = this._num("pb");
     const none = times.map(() => NaN);
-    if (!(pb > 0)) return { p: none, i: none, d: none };
+    if (!(pb > 0)) return { p: none, i: none };
     const band = (pb / 100) * this._cfg.pb_span;
     const mv = this._series("mv", times), state = this._series("state", times);
-    const stepS = (times[1] - times[0]) / 1000;
-    const k = Math.max(1, Math.round(10 / stepS)); // slope over about 10 s
     const run = (i) => state[i] === "RUNNING";
     const p = times.map((_, i) => (run(i) ? (100 * (sp[i] - pv[i])) / band : NaN));
-    const d = times.map((_, i) => (run(i) && i >= k ? (-100 * dt * (pv[i] - pv[i - k])) / (k * stepS) / band : NaN));
-    const integ = times.map((_, i) => (mv[i] > 0.5 && mv[i] < 99.5 ? mv[i] - p[i] - d[i] : NaN));
-    return { p, i: integ, d };
+    // with Dt on, i is I and D together
+    const integ = times.map((_, i) => (mv[i] > 0.5 && mv[i] < 99.5 ? mv[i] - p[i] : NaN));
+    return { p, i: integ };
   }
 
   _renderRecent(now) {
     const svg = this.$("recent");
     const W = this._cfg.recent_minutes;
     const pb = this._num("pb");
-    this.$("rtitle").textContent = `Last ${W} min: °C (left), P I D % (right)`;
+    const dOn = this._num("dt") > 0;
+    this.$("rtitle").textContent = `Last ${W} min: °C (left), ${dOn ? "P, I+D" : "P, I"} % (right)`;
+    this.$("li").lastChild.textContent = dOn ? "I+D est." : "I est.";
     this.$("pidnote").textContent = pb === null ? "P, I, D need the Pb, Ir and Dt sensors (update the firmware)."
-      : pb === 0 ? "Pb is 0 (on/off control): there are no P, I, D terms." : "";
+      : pb === 0 ? "Pb is 0 (on/off control): there are no P, I, D terms."
+      : dOn ? "Dt is above 0: I and D cannot be separated." : "";
     const L = 30, R = 306, T = 8, B = 282, H = 300;
     const times = this._grid(now - W * 60000, now);
     const pv = this._series("pv", times), sp = this._series("sp", times);
     const terms = this._terms(times, pv, sp);
     const temps = [...pv, ...sp].filter(Number.isFinite);
     const clamp = (v) => Math.max(-100, Math.min(200, v));
-    const pct = [...terms.p, ...terms.i, ...terms.d].filter(Number.isFinite).map(clamp);
+    const pct = [...terms.p, ...terms.i].filter(Number.isFinite).map(clamp);
     const X = (t) => L + ((t - times[0]) / (W * 60000)) * (R - L);
     let g = "";
     const xStep = niceStep(W, 3);
@@ -547,7 +549,7 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
       const lo = Math.min(-40, Math.floor(Math.min(...pct) / 40) * 40), hi = Math.max(120, Math.ceil(Math.max(...pct) / 40) * 40);
       const Y = (v) => B - ((v - lo) / (hi - lo)) * (B - T);
       for (let v = lo; v <= hi; v += 40) g += `<path d="M${L} ${Y(v)}H${R}" stroke="${v ? "#2a2a2a" : "#777"}"/>` + text(R + 4, Y(v) + 3, `${v}%`, "start");
-      for (const [name, label] of [["i", "I"], ["p", "P"], ["d", "D"]]) {
+      for (const [name, label] of [["i", dOn ? "I+D" : "I"], ["p", "P"]]) {
         const vals = terms[name].map(clamp);
         g += poly(times.map((t, i) => [t, vals[i]]), X, Y, STYLE[name]);
         const last = vals[vals.length - 1];
