@@ -3,8 +3,8 @@
 ## Wiring (verify against the HiLetgo board and manual before powering)
 | ESP32-S2 Mini | HiLetgo TTL-RS485 |
 |---|---|
-| GPIO38 (TX) | RX |
-| GPIO39 (RX) | TX |
+| GPIO37 (TX) | TXD |
+| GPIO39 (RX) | RXD |
 | 3V3 / GND | VCC / GND |
 
 RS485: N1050 terminal 15 (D1) -> B(+), 16 (D0) -> A(-), 17 (GND) -> module GND. If there is no response, swap A/B first.
@@ -12,7 +12,7 @@ The board has automatic flow control (no DE/RE pin). Jumper R0 shorted = 120 ohm
 SSR drive line: OUT1 -> SSR through OUT4's NC contact (Hi alarm opens it, independent of the ESP).
 
 ## N1050 panel config (set once, by hand or NConfig)
-Type = your thermocouple (K for a kiln), unit = C, Addr = 1, bAud = 9600, Prty = none, Act = re, out1 = Ctrl,
+Type = your thermocouple (K for a kiln), unit = C, Addr = 1, bAud = 115.2, Prty = none, Act = re, out1 = Ctrl,
 Ct = 2 s (SSR), run PID autotune. The ESP writes and verifies the rest at every start (see `n1050_profile.cpp`
 `begin_preflight_`): dP.Po 2, SP.HL = hard max, out4 = A1, Fu.A1 = Hi, SP.A1, HY.A1, LBDT, t.tb = MM:SS, t1 = deadman,
 t2 = 0, t.Str = RUN, t.RUN = off, SP = min.
@@ -20,11 +20,11 @@ t2 = 0, t.Str = RUN, t.RUN = off, SP = min.
 ## Firmware
 ```
 uv venv --python 3.12 ~/esphome-venv && uv pip install --python ~/esphome-venv/bin/python esphome   # once
-cp -n esphome/secrets.yaml.example esphome/secrets.yaml   # gitignored; fill in wifi, api_key, ota_password
-~/esphome-venv/bin/esphome compile esphome/n1050-oven.yaml
-~/esphome-venv/bin/esphome run esphome/n1050-oven.yaml        # first flash over USB
+cp -n esphome/secrets.yaml.example esphome/secrets.yaml   # gitignored; fill in wifi, encryption_key_kiln, ota_password
+~/esphome-venv/bin/esphome compile esphome/kiln.yaml
+~/esphome-venv/bin/esphome run esphome/kiln.yaml        # first flash over USB
 ```
-Edit the safety substitutions at the top of `n1050-oven.yaml` (hard_max 750, alarm_temp 780 are placeholders; alarm_temp must be >= hard_max).
+Edit the safety substitutions at the top of `kiln.yaml` (hard_max 750, alarm_temp 780 are placeholders; alarm_temp must be >= hard_max).
 The PV gate faults at PV >= hard_max, so keep targets below it or expect a fault on overshoot.
 Host tests: `g++ -std=c++17 -o /tmp/t esphome/test/engine_test.cpp esphome/components/n1050_profile/engine.cpp && /tmp/t`
 and `bun esphome/test/card_test.mjs`.
@@ -34,7 +34,7 @@ and `bun esphome/test/card_test.mjs`.
 2. Card YAML:
 ```
 type: custom:n1050-profile-card
-node: n1050_oven       # ESPHome node name, '-' as '_': services are esphome.n1050_oven_start etc.
+node: kiln       # ESPHome node name, '-' as '_': services are esphome.kiln_start etc.
 hard_max: 750          # keep equal to the firmware
 min_sp: 20
 ```

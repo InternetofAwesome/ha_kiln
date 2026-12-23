@@ -3,10 +3,10 @@
  * resources:  - url: /local/n1050-profile-card.js   type: module
  * card:
  *   type: custom:n1050-profile-card
- *   node: n1050_oven          # ESPHome node name with '-' as '_' (services esphome.<node>_start ...)
- *   hard_max: 750             # must match the firmware (n1050-oven.yaml)
+ *   node: kiln          # ESPHome node name with '-' as '_' (services esphome.<node>_start ...)
+ *   hard_max: 750             # must match the firmware (kiln.yaml)
  *   min_sp: 20
- *   # optional: entity_prefix: n1050_oven   (default = node)
+ *   # optional: entity_prefix: kiln   (default = node)
  *   # optional: entities: {pv: sensor.x, sp: sensor.y, ...}
  *   # optional: history_minutes: 30  (history shown while idle)
  *

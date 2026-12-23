@@ -1,6 +1,6 @@
 substitutions:
-  node: n1050-oven
-  tx_pin: GPIO38
+  node: kiln
+  tx_pin: GPIO37
   rx_pin: GPIO39
   modbus_addr: "1"
   pv_scale: "0.1"        # PV registers are always x10
@@ -12,6 +12,7 @@ substitutions:
 
 esphome:
   name: ${node}
+  friendly_name: Kiln
 
 esp32:
   board: lolin_s2_mini
@@ -29,7 +30,7 @@ external_components:
 
 api:
   encryption:
-    key: !secret api_key
+    key: !secret encryption_key_kiln
   on_client_connected:
     - homeassistant.event:
         event: esphome.${node}_profile
@@ -69,7 +70,7 @@ uart:
   id: rs485
   tx_pin: ${tx_pin}
   rx_pin: ${rx_pin}
-  baud_rate: 9600
+  baud_rate: 115200
   data_bits: 8
   parity: NONE
   stop_bits: 1
@@ -199,3 +200,15 @@ text_sensor:
       if (s.size() > 250) return std::string("(too long, see event)");
       return s;
 
+
+# Heartbeat: 1 Hz blink on the S2 Mini's onboard LED.
+switch:
+  - platform: gpio
+    pin: GPIO15
+    id: heartbeat_led
+    internal: true
+
+interval:
+  - interval: 500ms
+    then:
+      - switch.toggle: heartbeat_led
