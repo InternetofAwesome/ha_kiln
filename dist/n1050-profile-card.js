@@ -11,7 +11,7 @@
  *   # optional: recent_minutes: 30    (window of the lower graph)
  *   # optional: pb_span: 1520         (input span in deg C, used to estimate P; 1520 = type K)
  *
- * The card shows state, the whole run and a recent window with estimated P and I; tapping it opens a
+ * The card shows state, the whole run and a recent window with the output and estimated P and I; tapping it opens a
  * full-screen profile editor with the controls. The N1050 reports only its total output (MV), so:
  *   P = 100 (SP - PV) / band,  I = MV - P,  band = Pb% of pb_span.
  * I is left out while the output is pinned at 0 or 100 %. With Dt above 0 the N1050's D also reacts to SP steps
@@ -26,6 +26,8 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 const line1 = (color, dash) => `style="stroke:${color}" stroke-width="1"${dash ? ` stroke-dasharray="${dash}"` : ""}`;
 const STYLE = {
   sp: line1("#E69F00", "10 8"), preview: line1("#E69F00", "2 4"), pv: line1("#56B4E9"), p: line1("var(--primary-text-color)"),
+  // total output: the one term the N1050 actually reports, so a little heavier than the estimates
+  mv: `style="stroke:var(--primary-text-color)" stroke-width="1.75"`,
   // yellow leans towards the text colour so it stays visible on light themes
   i: line1("color-mix(in srgb, #F0E442 60%, var(--primary-text-color))", "12 4 2 4"),
 };
@@ -292,7 +294,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     </div>
     <div class="dim" style="margin-top:10px" id="rtitle"></div>
     <svg class="chart" id="recent" viewBox="0 0 340 300" role="img" aria-label="Recent setpoint, temperature and estimated PID terms"></svg>
-    <div class="leg">${key(STYLE.sp, "SP")}${key(STYLE.pv, "PV")}${key(STYLE.p, "P est.")}${key(STYLE.i, "I est.", "li")}</div>
+    <div class="leg">${key(STYLE.sp, "SP")}${key(STYLE.pv, "PV")}${key(STYLE.mv, "Out")}${key(STYLE.p, "P est.")}${key(STYLE.i, "I est.", "li")}</div>
     <div class="dim" id="pidnote"></div>
   </div>
 </ha-card>
@@ -585,7 +587,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     const W = this._cfg.recent_minutes;
     const pb = this._num("pb");
     const dOn = this._num("dt") > 0;
-    this.$("rtitle").textContent = `Last ${W} min: °C (left), ${dOn ? "P, I+D" : "P, I"} % (right)`;
+    this.$("rtitle").textContent = `Last ${W} min: °C (left), ${dOn ? "Out, P, I+D" : "Out, P, I"} % (right)`;
     this.$("li").lastChild.textContent = dOn ? "I+D est." : "I est.";
     this.$("pidnote").textContent = pb === null ? "P, I, D need the Pb, Ir and Dt sensors (update the firmware)."
       : pb === 0 ? "Pb is 0 (on/off control): there are no P, I, D terms."
@@ -593,10 +595,10 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     const L = 30, R = 306, T = 8, B = 282, H = 300;
     const times = this._grid(now - W * 60000, now);
     const pv = this._series("pv", times), sp = this._series("sp", times);
-    const terms = this._terms(times, pv, sp);
+    const terms = { mv: this._series("mv", times), ...this._terms(times, pv, sp) };
     const temps = [...pv, ...sp].filter(Number.isFinite);
     const clamp = (v) => Math.max(-100, Math.min(200, v));
-    const pct = [...terms.p, ...terms.i].filter(Number.isFinite).map(clamp);
+    const pct = [...terms.mv, ...terms.p, ...terms.i].filter(Number.isFinite).map(clamp);
     const X = (t) => L + ((t - times[0]) / (W * 60000)) * (R - L);
     let g = "";
     const xStep = niceStep(W, 3);
@@ -617,7 +619,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
       const lo = Math.min(-40, Math.floor(Math.min(...pct) / 40) * 40), hi = Math.max(120, Math.ceil(Math.max(...pct) / 40) * 40);
       const Y = (v) => B - ((v - lo) / (hi - lo)) * (B - T);
       for (let v = lo; v <= hi; v += 40) g += `<path d="M${L} ${Y(v)}H${R}" style="stroke:var(${v ? "--divider-color" : "--secondary-text-color"})"/>` + text(R + 4, Y(v) + 3, `${v}%`, "start");
-      for (const [name, label] of [["i", dOn ? "I+D" : "I"], ["p", "P"]]) {
+      for (const [name, label] of [["mv", "Out"], ["i", dOn ? "I+D" : "I"], ["p", "P"]]) {
         const vals = terms[name].map(clamp);
         g += poly(times.map((t, i) => [t, vals[i]]), X, Y, STYLE[name]);
         const last = vals[vals.length - 1];
