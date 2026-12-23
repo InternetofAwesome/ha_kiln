@@ -24,11 +24,21 @@ const MAX_TOTAL_S = 12 * 3600;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const line1 = (color, dash) => `style="stroke:${color}" stroke-width="1"${dash ? ` stroke-dasharray="${dash}"` : ""}`;
 const STYLE = {
-  sp: line1("#E69F00", "10 8"), pv: line1("#56B4E9"), p: line1("var(--primary-text-color)"),
+  sp: line1("#E69F00", "10 8"), preview: line1("#E69F00", "2 4"), pv: line1("#56B4E9"), p: line1("var(--primary-text-color)"),
   // yellow leans towards the text colour so it stays visible on light themes
   i: line1("color-mix(in srgb, #F0E442 60%, var(--primary-text-color))", "12 4 2 4"),
 };
 const key = (st, label, id) => `<span${id ? ` id="${id}"` : ""}><svg viewBox="0 0 36 12"><path d="M0 6H36" fill="none" ${st}/></svg>${label}</span>`;
+// whole-run setpoint polyline [[minutes, deg C]] of a list of steps
+const planPts = (rows, start) => {
+  let t = 0;
+  const pts = [[0, start]];
+  for (const s of rows) {
+    t += s.r; pts.push([t, s.t]);
+    t += s.h; pts.push([t, s.t]);
+  }
+  return pts;
+};
 // value of a step-held series [{t, v}] (sorted by t) at time t
 const sample = (arr, times) => {
   let j = -1;
@@ -68,6 +78,7 @@ class N1050ProfileCard extends HTMLElement {
     this._fetching = false;
     this._unsub = null;
     this._deviceProfile = "";
+    this._sensorProfile = "";
     this._built = false;
   }
 
@@ -101,7 +112,9 @@ class N1050ProfileCard extends HTMLElement {
     this._hass = h;
     if (!this._cfg) return;
     if (!this._unsub) this._subscribe();
-    this._syncProfile(this._val("profile"));
+    // only when the sensor itself changes: it lags the event and must not undo it
+    const prof = this._val("profile");
+    if (prof !== this._sensorProfile) { this._sensorProfile = prof; this._syncProfile(prof); }
     const sig = Object.keys(this._cfg.ent).map((k) => this._val(k)).join("|");
     if (sig !== this._sig) { this._sig = sig; this._renderLive(); }
     if (Date.now() - this._lastFetch > 10000) this._fetchHistory();
@@ -131,11 +144,30 @@ class N1050ProfileCard extends HTMLElement {
     return rows;
   }
   _syncProfile(text) {
-    if (text === undefined || text === this._deviceProfile) return;
+    // "(too long, see event)" is not a profile: keep what the event delivered
+    if (text === undefined || text.startsWith("(") || text === this._deviceProfile) return;
     this._deviceProfile = text;
     this._plan = this._parse(text);
-    if (!this._dirty && this._plan && this._plan.length) { this._rows = this._plan.map((x) => ({ ...x })); this._renderTable(); }
+    if (this._plan && this._plan.length) {
+      if (!this._pending()) this._dirty = false; // the device has what was edited
+      if (!this._dirty) this._rows = this._plan.map((x) => ({ ...x }));
+      this._renderTable();
+    }
     this._renderChart();
+  }
+  // true while the edited rows differ from the profile the device reports
+  _pending() {
+    const plan = this._plan || [];
+    const sec = (m) => Math.round(m * 60);
+    return this._rows.length !== plan.length || this._rows.some((x, i) =>
+      !(Math.abs(x.t - plan[i].t) < 0.01 && sec(x.r) === sec(plan[i].r) && sec(x.h) === sec(plan[i].h)));
+  }
+  // rows to draw as a preview: edits the device has not confirmed
+  // While the input is invalid the last valid preview stays, so the graph does not move.
+  _preview() {
+    if (!this._dirty || !this._pending()) this._lastPreview = null;
+    else if (!this._validate().errs.length) this._lastPreview = this._rows.map((x) => ({ ...x }));
+    return this._lastPreview || null;
   }
   _subscribe() {
     const conn = this._hass.connection;
@@ -156,7 +188,7 @@ class N1050ProfileCard extends HTMLElement {
     if (rows.length > MAX_STEPS) errs.push(`At most ${MAX_STEPS} steps.`);
     let total = 0;
     rows.forEach((x, i) => {
-      if (![x.t, x.r, x.h].every(Number.isFinite)) { errs.push(`Step ${i + 1}: enter numbers.`); bad.add(`${i}t`); return; }
+      if (![x.t, x.r, x.h].every(Number.isFinite)) { errs.push(`Step ${i + 1}: enter numbers.`); for (const k of ["t", "r", "h"]) if (!Number.isFinite(x[k])) bad.add(`${i}${k}`); return; }
       if (x.t > hard_max) { errs.push(`Step ${i + 1}: target above hard max (${hard_max} °C).`); bad.add(`${i}t`); }
       if (x.t < min_sp) { errs.push(`Step ${i + 1}: target below minimum (${min_sp} °C).`); bad.add(`${i}t`); }
       if (x.r < 0) { errs.push(`Step ${i + 1}: negative ramp.`); bad.add(`${i}r`); }
@@ -240,7 +272,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
   <div class="fault" id="fault"></div>
   <div class="sec"><div class="dim">Whole run: setpoint and actual</div>
     <svg class="chart" id="run" viewBox="0 0 340 170" role="img" aria-label="Setpoint and temperature over the run"></svg>
-    <div class="leg">${key(STYLE.sp, "SP")}${key(STYLE.pv, "PV")}</div>
+    <div class="leg">${key(STYLE.sp, "SP")}${key(STYLE.pv, "PV")}<span class="pre">${key(STYLE.preview, "Preview")}</span></div>
   </div>
   <div class="sec">
     <div class="row">
@@ -270,6 +302,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     <div class="fault" id="fault2"></div>
     <button class="sm" id="clear" style="display:none">Clear fault</button>
     <svg class="chart" id="run2" viewBox="0 0 340 190" style="margin-top:10px" role="img" aria-label="Setpoint and temperature over the run"></svg>
+    <div class="leg">${key(STYLE.sp, "SP")}${key(STYLE.pv, "PV")}<span class="pre">${key(STYLE.preview, "Preview")}</span></div>
     <table><thead><tr><th>#</th><th>Target °C</th><th>Ramp time</th><th>Hold time</th><th></th></tr></thead><tbody id="rows"></tbody></table>
     <div class="row" style="margin-top:12px;align-items:center"><button class="sm" id="add">+ Add step</button><span class="dim" id="info"></span></div>
     <div class="errs" id="errs"></div>
@@ -307,7 +340,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
   _confirmStart() {
     const plan = this._plan;
     if (!plan || !plan.length) { this._msg("Load a profile first."); return; }
-    if (this._dirty) { this._msg("Edits are not loaded yet: press Load first (or reload the page to discard)."); return; }
+    if (this._dirty && this._pending()) { this._msg("Edits are not loaded yet: press Load first (or reload the page to discard)."); return; }
     const total = plan.reduce((a, x) => a + x.r * 60 + x.h * 60, 0);
     const peak = Math.max(...plan.map((x) => x.t));
     this._confirm("Start", `Start the oven? Heat will be applied.<br>${plan.length} steps, ${fmtT(total)}, peak ${peak}°C.`,
@@ -319,8 +352,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     if (v.errs.length) { this._renderTable(); return; }
     try {
       await this._svc("load_profile", this._payload());
-      this._dirty = false;
-      this._msg("Sent. The device confirms by updating the plan above; check 'Last error' if it does not.");
+      this._msg("Sent. The preview line turns into the SP line once the device confirms; check 'Last error' if it does not.");
     } catch (e) { this._msg(`Load failed: ${e.message || e}`); }
   }
   _msg(t) { this.$("msg").textContent = t; }
@@ -371,8 +403,9 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
       el.classList.toggle("bad", v.bad.has(`${el.dataset.i}${el.dataset.k}`));
     });
     $("errs").innerHTML = v.errs.map((e) => `⚠ ${esc(e)}`).join("<br>");
-    $("info").textContent = `${this._rows.length} of ${MAX_STEPS} steps · ${fmtT(v.total)} of 12:00:00 · hard max ${this._cfg.hard_max}°C` + (this._dirty ? " · edited, not loaded" : "");
+    $("info").textContent = `${this._rows.length} of ${MAX_STEPS} steps · ${fmtT(v.total)} of 12:00:00 · hard max ${this._cfg.hard_max}°C` + (this._dirty && this._pending() ? " · preview, not loaded" : "");
     $("load").disabled = v.errs.length > 0;
+    this._renderChart();
   }
 
   _renderLive() {
@@ -479,16 +512,12 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
       pvH = this._series("pv", times).map((v, i) => [mins[i], v]);
       spH = this._series("sp", times).map((v, i) => [mins[i], v]);
     }
-    const pts = [];
-    if (plan) {
-      let t = 0;
-      const first = pvH.find(([, v]) => Number.isFinite(v));
-      pts.push([0, first ? first[1] : this._num("pv") ?? this._cfg.min_sp]);
-      for (const s of plan) {
-        t += s.r; pts.push([t, s.t]);
-        t += s.h; pts.push([t, s.t]);
-      }
-    }
+    const first = pvH.find(([, v]) => Number.isFinite(v));
+    const t0 = first ? first[1] : this._num("pv") ?? this._cfg.min_sp;
+    const pts = plan ? planPts(plan, t0) : [];
+    const edit = this._preview();
+    const pre = edit ? planPts(edit, t0) : [];
+    this.shadowRoot.querySelectorAll(".pre").forEach((el) => { el.style.display = edit ? "" : "none"; });
     let ahead = pts;
     if (nowM !== null) {
       const i = pts.findIndex(([m]) => m > nowM);
@@ -498,9 +527,9 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
         ahead = [[nowM, c0 + ((c1 - c0) * (nowM - m0)) / (m1 - m0)], ...pts.slice(i)];
       }
     }
-    const all = [...pts, ...pvH, ...spH].map((p) => p[1]).filter(Number.isFinite);
+    const all = [...pts, ...pre, ...pvH, ...spH].map((p) => p[1]).filter(Number.isFinite);
     if (!all.length) { svg.innerHTML = text(170, H / 2, "No profile loaded", "middle"); return; }
-    const xEnd = Math.max(pts.length ? pts[pts.length - 1][0] : 0, nowM ?? 0, 5);
+    const xEnd = Math.max(pts.length ? pts[pts.length - 1][0] : 0, pre.length ? pre[pre.length - 1][0] : 0, nowM ?? 0, 5);
     const step = niceStep(Math.max(...all) * 1.1, 4);
     const yMax = Math.ceil((Math.max(...all) * 1.05) / step) * step || step;
     const X = (m) => L + (m / xEnd) * (R - L);
@@ -508,9 +537,10 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     let g = "";
     for (let c = 0; c <= yMax; c += step) g += `<path d="M${L} ${Y(c)}H${R}" style="stroke:var(--divider-color)"/>` + text(L - 4, Y(c) + 3, c);
     const xStep = niceStep(xEnd, 5);
-    for (let m = 0; m <= xEnd; m += xStep) g += text(X(m), H - 3, m + (m + xStep > xEnd ? " min" : ""), "middle");
+    for (let m = 0; m <= xEnd; m += xStep) g += text(X(m), H - 3, m + (m + xStep > xEnd ? " min" : ""), X(m) > R - 20 ? "end" : "middle");
     g += poly(pvH, X, Y, STYLE.pv);
     g += poly([...spH, ...ahead], X, Y, STYLE.sp);
+    g += poly(pre, X, Y, STYLE.preview);
     if (nowM !== null) g += `<path d="M${X(nowM)} 6V${B}" style="stroke:var(--primary-text-color)" stroke-dasharray="1 3"/>` + text(X(nowM) + 3, 14, "now", "start");
     svg.innerHTML = g;
   }
