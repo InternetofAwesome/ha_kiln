@@ -22,10 +22,11 @@ const MAX_STEPS = 32;
 const MAX_TOTAL_S = 12 * 3600;
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const line1 = (color, dash) => `stroke="${color}" stroke-width="1"${dash ? ` stroke-dasharray="${dash}"` : ""}`;
+const line1 = (color, dash) => `style="stroke:${color}" stroke-width="1"${dash ? ` stroke-dasharray="${dash}"` : ""}`;
 const STYLE = {
-  sp: line1("#E69F00", "10 8"), pv: line1("#56B4E9"), p: line1("#fff"),
-  i: line1("#F0E442", "12 4 2 4"),
+  sp: line1("#E69F00", "10 8"), pv: line1("#56B4E9"), p: line1("var(--primary-text-color)"),
+  // yellow leans towards the text colour so it stays visible on light themes
+  i: line1("color-mix(in srgb, #F0E442 60%, var(--primary-text-color))", "12 4 2 4"),
 };
 const key = (st, label, id) => `<span${id ? ` id="${id}"` : ""}><svg viewBox="0 0 36 12"><path d="M0 6H36" fill="none" ${st}/></svg>${label}</span>`;
 // value of a step-held series [{t, v}] (sorted by t) at time t
@@ -47,7 +48,7 @@ const poly = (pts, X, Y, st) => {
   flush();
   return out;
 };
-const text = (x, y, t, anchor = "end", color = "#aaa") => `<text x="${x}" y="${y}" fill="${color}" font-size="10" text-anchor="${anchor}">${t}</text>`;
+const text = (x, y, t, anchor = "end", color = "var(--secondary-text-color)") => `<text x="${x}" y="${y}" style="fill:${color}" font-size="10" text-anchor="${anchor}">${t}</text>`;
 const niceStep = (span, n) => [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500].find((s) => span / s <= n) || 1000;
 const fmtT = (s) => {
   s = Math.max(0, Math.round(s));
@@ -179,50 +180,59 @@ class N1050ProfileCard extends HTMLElement {
     this._built = true;
     this.shadowRoot.innerHTML = `
 <style>
-:host{display:block}
+:host{display:block;font-family:var(--ha-font-family-body,Roboto,Noto,sans-serif);-webkit-font-smoothing:antialiased}
 *{box-sizing:border-box}
-.card{background:#000;color:#fff;border:1px solid #444;border-radius:12px;padding:14px;font:14px system-ui,sans-serif;cursor:pointer}
+ha-card{display:block;padding:16px;font-size:14px;color:var(--primary-text-color);cursor:pointer}
+.head{display:flex;gap:10px;align-items:center}
+.badge{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center;--c:var(--state-inactive-color,#9e9e9e);color:var(--c);background:color-mix(in srgb,var(--c) 20%,transparent)}
+.badge.on{--c:#E69F00}
+.badge.bad{--c:var(--error-color,#db4437)}
+.head .name{flex:1;min-width:0;line-height:20px;font-weight:500}
+.head .name .dim{font-weight:400}
+.expand{color:var(--secondary-text-color);--mdc-icon-size:20px}
 .row{display:flex;gap:8px;justify-content:space-between;align-items:flex-end;flex-wrap:wrap}
-.state{font-size:30px;font-weight:700;letter-spacing:.04em;line-height:1.2}
-.dim{color:#aaa;font-size:12px}
-.v{font-size:24px;font-variant-numeric:tabular-nums}
-.g{font-size:17px;color:#fff}
-.sec{border-top:1px solid #444;margin-top:12px;padding-top:10px}
-.fault{display:none;margin:10px 0;padding:10px 12px;border:3px double #fff;font-size:18px;font-weight:700}
+.dim{color:var(--secondary-text-color);font-size:12px}
+.v{font-size:24px;line-height:1.3;font-variant-numeric:tabular-nums}
+.g{font-size:14px;color:var(--primary-text-color)}
+.sec{margin-top:16px}
+.fault{display:none;margin:12px 0;padding:12px;border-radius:8px;border:2px solid var(--error-color,#db4437);background:color-mix(in srgb,var(--error-color,#db4437) 12%,transparent);font-weight:500}
 .fault.on{display:block}
 svg.chart{width:100%;height:auto;display:block}
 svg.chart polyline{vector-effect:non-scaling-stroke}
-.leg{display:flex;gap:14px;font-size:12px;color:#aaa;align-items:center;margin-top:6px;flex-wrap:wrap}
+.leg{display:flex;gap:14px;font-size:12px;color:var(--secondary-text-color);align-items:center;justify-content:center;margin-top:6px;flex-wrap:wrap}
 .leg svg{width:36px;height:12px;vertical-align:middle;margin-right:5px}
 table{width:100%;border-collapse:collapse;margin-top:8px}
-th,td{padding:6px 3px;text-align:left;border-bottom:1px solid #333}
-th{color:#aaa;font-weight:500;font-size:12px}
+th,td{padding:6px 3px;text-align:left;border-bottom:1px solid var(--divider-color)}
+th{color:var(--secondary-text-color);font-weight:500;font-size:12px}
 tr.cur td:first-child{font-weight:700}
 tr.cur td:first-child::before{content:"▶"}
 td.acts{white-space:nowrap;text-align:right}
-input{width:100%;max-width:90px;background:#000;color:#fff;border:1px solid #999;border-radius:6px;padding:9px 6px;font:16px system-ui,sans-serif}
-input.bad{border:2px solid #fff;outline:2px dashed #E69F00}
-button{background:#000;color:#fff;border:2px solid #fff;border-radius:8px;padding:12px 14px;font:16px system-ui,sans-serif;cursor:pointer}
-button:disabled{opacity:.35;cursor:not-allowed}
-button.pri{background:#fff;color:#000;font-weight:700}
-button.stop{border-style:dashed;font-weight:700}
-button.sm{padding:6px 8px;border-width:1px;font-size:14px}
-dialog{background:#000;color:#fff;font:14px system-ui,sans-serif}
+input{width:100%;max-width:90px;background:var(--input-fill-color,var(--secondary-background-color));color:var(--primary-text-color);border:0;border-bottom:1px solid var(--secondary-text-color);border-radius:4px 4px 0 0;padding:10px 8px;font-family:inherit;font-size:16px}
+input:focus{outline:0;border-bottom:2px solid var(--primary-color)}
+input.bad{border-bottom:2px solid var(--error-color,#db4437);outline:2px dashed var(--error-color,#db4437)}
+button{background:transparent;color:var(--primary-color);border:1px solid var(--divider-color);border-radius:999px;padding:10px 16px;font-size:14px;font-weight:500;font-family:inherit;cursor:pointer}
+button:disabled{color:var(--disabled-text-color);border-color:var(--divider-color);cursor:not-allowed}
+button.pri:enabled{background:var(--primary-color);border-color:var(--primary-color);color:var(--text-primary-color,#fff)}
+button.stop:enabled{color:var(--error-color,#db4437);border:2px solid currentColor}
+button.sm{padding:6px 10px}
+button.icon{border:0;color:var(--primary-text-color);font-size:18px}
+dialog{background:var(--card-background-color,#fff);color:var(--primary-text-color);font-size:14px;font-family:inherit}
 #full{width:100vw;height:100vh;height:100dvh;max-width:100vw;max-height:100dvh;margin:0;padding:0;border:0}
 #full[open]{display:flex;flex-direction:column}
-.bar{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid #444}
-.bar b{font-size:17px;flex:1}
-.body{flex:1;overflow:auto;padding:12px 14px;width:100%;max-width:760px;margin:0 auto}
-.foot{display:flex;gap:10px;padding:12px 14px calc(12px + env(safe-area-inset-bottom));border-top:1px solid #444;width:100%;max-width:760px;margin:0 auto}
+.bar{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--divider-color)}
+.bar b{font-size:20px;font-weight:400;flex:1}
+.body{flex:1;overflow:auto;padding:12px 16px;width:100%;max-width:760px;margin:0 auto}
+.foot{display:flex;gap:10px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--divider-color);width:100%;max-width:760px;margin:0 auto}
 .foot button{flex:1}
-.errs{font-size:13px;margin-top:8px}
-#dlg{border:3px double #fff;border-radius:8px;padding:18px;max-width:380px}
-dialog::backdrop{background:rgba(0,0,0,.7)}
+.errs{font-size:13px;margin-top:8px;color:var(--error-color,#db4437)}
+#dlg{border:0;border-radius:var(--ha-dialog-border-radius,24px);padding:24px;max-width:380px;box-shadow:0 8px 32px rgba(0,0,0,.4)}
+dialog::backdrop{background:rgba(0,0,0,.6)}
 </style>
-<div class="card" id="card" tabindex="0" role="button" aria-label="Open kiln profile">
-  <div class="row">
-    <div><div class="dim">Kiln</div><div class="state" id="state"></div><div class="dim" id="stepinfo"></div></div>
-    <div style="font-size:22px;align-self:center">⤢</div>
+<ha-card id="card" tabindex="0" role="button" aria-label="Open kiln profile">
+  <div class="head">
+    <div class="badge" id="badge"><ha-icon id="icon"></ha-icon></div>
+    <div class="name">Kiln<div class="dim"><span id="state"></span><span id="stepinfo"></span></div></div>
+    <ha-icon class="expand" icon="mdi:arrow-expand"></ha-icon>
   </div>
   <div class="fault" id="fault"></div>
   <div class="sec"><div class="dim">Whole run: setpoint and actual</div>
@@ -243,9 +253,9 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
     <div class="leg">${key(STYLE.sp, "SP")}${key(STYLE.pv, "PV")}${key(STYLE.p, "P est.")}${key(STYLE.i, "I est.", "li")}</div>
     <div class="dim" id="pidnote"></div>
   </div>
-</div>
+</ha-card>
 <dialog id="full">
-  <div class="bar"><button class="sm" id="close" aria-label="Close">✕</button><b>Kiln profile</b><span id="state2"></span></div>
+  <div class="bar"><button class="sm icon" id="close" aria-label="Close">✕</button><b>Kiln profile</b><span id="state2"></span></div>
   <div class="body">
     <div class="row">
       <div><div class="dim">PV</div><div class="v" id="pv2"></div></div>
@@ -365,12 +375,14 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
     if (!this._built || !this._hass) return;
     const $ = this.$;
     const st = this._state();
-    const icon = { RUNNING: "▶", PREFLIGHT: "⌛", IDLE: "■", DONE: "✓", FAULT: "⚠" }[st] || "?";
-    $("state").textContent = $("state2").textContent = `${icon} ${st}`;
+    const icon = { RUNNING: "fire", PREFLIGHT: "timer-sand", IDLE: "power-standby", DONE: "check", FAULT: "alert" }[st] || "help";
+    $("icon").setAttribute("icon", `mdi:${icon}`);
+    $("badge").className = `badge${st === "RUNNING" || st === "PREFLIGHT" ? " on" : st === "FAULT" ? " bad" : ""}`;
+    $("state").textContent = $("state2").textContent = st[0] + st.slice(1).toLowerCase();
     const step = this._num("step"), phase = this._val("phase"), rem = this._num("remaining");
     const n = this._plan ? this._plan.length : 0;
     const left = st === "RUNNING" && rem !== null ? fmtT(rem) : "–";
-    $("stepinfo").textContent = st === "RUNNING" && step ? `Step ${step} of ${n} · ${phase} · ${left} left` : "";
+    $("stepinfo").textContent = st === "RUNNING" && step ? ` · Step ${step} of ${n} · ${phase} · ${left} left` : "";
     const f = (v, u, d = 1) => (v === null ? "–" : `${v.toFixed(d)}${u}`);
     $("pv").textContent = $("pv2").textContent = f(this._num("pv"), "°");
     $("sp").textContent = $("sp2").textContent = f(this._num("sp"), "°");
@@ -490,12 +502,12 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
     const X = (m) => L + (m / xEnd) * (R - L);
     const Y = (c) => B - (c / yMax) * (B - 8);
     let g = "";
-    for (let c = 0; c <= yMax; c += step) g += `<path d="M${L} ${Y(c)}H${R}" stroke="#333"/>` + text(L - 4, Y(c) + 3, c);
+    for (let c = 0; c <= yMax; c += step) g += `<path d="M${L} ${Y(c)}H${R}" style="stroke:var(--divider-color)"/>` + text(L - 4, Y(c) + 3, c);
     const xStep = niceStep(xEnd, 5);
     for (let m = 0; m <= xEnd; m += xStep) g += text(X(m), H - 3, m + (m + xStep > xEnd ? " min" : ""), "middle");
     g += poly(pvH, X, Y, STYLE.pv);
     g += poly([...spH, ...ahead], X, Y, STYLE.sp);
-    if (nowM !== null) g += `<path d="M${X(nowM)} 6V${B}" stroke="#fff" stroke-dasharray="1 3"/>` + text(X(nowM) + 3, 14, "now", "start");
+    if (nowM !== null) g += `<path d="M${X(nowM)} 6V${B}" style="stroke:var(--primary-text-color)" stroke-dasharray="1 3"/>` + text(X(nowM) + 3, 14, "now", "start");
     svg.innerHTML = g;
   }
 
@@ -548,7 +560,7 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
     if (pct.length) {
       const lo = Math.min(-40, Math.floor(Math.min(...pct) / 40) * 40), hi = Math.max(120, Math.ceil(Math.max(...pct) / 40) * 40);
       const Y = (v) => B - ((v - lo) / (hi - lo)) * (B - T);
-      for (let v = lo; v <= hi; v += 40) g += `<path d="M${L} ${Y(v)}H${R}" stroke="${v ? "#2a2a2a" : "#777"}"/>` + text(R + 4, Y(v) + 3, `${v}%`, "start");
+      for (let v = lo; v <= hi; v += 40) g += `<path d="M${L} ${Y(v)}H${R}" style="stroke:var(${v ? "--divider-color" : "--secondary-text-color"})"/>` + text(R + 4, Y(v) + 3, `${v}%`, "start");
       for (const [name, label] of [["i", dOn ? "I+D" : "I"], ["p", "P"]]) {
         const vals = terms[name].map(clamp);
         g += poly(times.map((t, i) => [t, vals[i]]), X, Y, STYLE[name]);
@@ -557,7 +569,7 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
       }
       // end labels, spread so they do not sit on each other
       lab.sort((a, b) => a.y - b.y);
-      lab.forEach((l, i) => { l.ty = Math.max(l.y - 3, i ? lab[i - 1].ty + 11 : 10); g += text(R - 3, l.ty, l.label, "end", "#fff"); });
+      lab.forEach((l, i) => { l.ty = Math.max(l.y - 3, i ? lab[i - 1].ty + 11 : 10); g += text(R - 3, l.ty, l.label, "end", "var(--primary-text-color)"); });
     }
     svg.innerHTML = g;
   }
