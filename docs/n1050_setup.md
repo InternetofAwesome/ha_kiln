@@ -20,7 +20,7 @@ t2 = 0, t.Str = RUN, t.RUN = off, SP = min.
 ## Firmware
 ```
 uv venv --python 3.12 ~/esphome-venv && uv pip install --python ~/esphome-venv/bin/python esphome   # once
-# create esphome/secrets.yaml (gitignored; the current file holds compile-only placeholders): wifi_ssid, wifi_password, api_key (openssl rand -base64 32), ota_password
+cp -n esphome/secrets.yaml.example esphome/secrets.yaml   # gitignored; fill in wifi, api_key, ota_password
 ~/esphome-venv/bin/esphome compile esphome/n1050-oven.yaml
 ~/esphome-venv/bin/esphome run esphome/n1050-oven.yaml        # first flash over USB
 ```
