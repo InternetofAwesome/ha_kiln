@@ -35,10 +35,11 @@ and `bun esphome/test/card_test.mjs`.
 ```
 type: custom:n1050-profile-card
 node: kiln       # ESPHome node name, '-' as '_': services are esphome.kiln_start etc.
+entity_prefix: garage_kiln   # HA prefixes the area: sensor.garage_kiln_pv etc.
 hard_max: 750          # keep equal to the firmware
 min_sp: 20
 ```
-3. Entity ids are assumed `sensor.<node>_pv`, `_sp`, `_mv`, `_profile_state`, `_profile_phase`, `_fault_reason`, `_last_error`, `_profile`,
+3. Entity ids are assumed `sensor.<entity_prefix, default node>_pv`, `_sp`, `_mv`, `_profile_state`, `_profile_phase`, `_fault_reason`, `_last_error`, `_profile`,
 `_step`, `_elapsed`, `_remaining`, `_deadman_expiry`. If HA names them differently, override with `entities: {pv: sensor.xyz, ...}`.
 4. Start and Abort ask for confirmation in the card only; HA scripts calling the services bypass it.
 5. Plan comes from `sensor.<node>_profile` (compact `target:ramp_s:hold_s;...`, seconds) or, if over 250 chars, from the event `esphome.<node>_profile`.

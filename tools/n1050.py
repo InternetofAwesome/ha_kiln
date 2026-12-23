@@ -9,7 +9,7 @@ Runs on the HA box over ssh; its API token is used there and never leaves it.
 import json, subprocess, sys
 
 HOST = "root@homeassistant.lan"
-NODES = "kiln,n1050_oven"  # HA kept the pre-rename name for the older actions
+NODES = "kiln"
 REMOTE = r'''
 import json, os, sys, time, urllib.request
 def api(path, data=None):
