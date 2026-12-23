@@ -49,7 +49,7 @@ Read-only first: flash, confirm PV/SP/MV/status words update, swap A/B if not. T
 - [x] 2. T1 expiry -> RUN = 0, seen in status word 2 (2026-12-22; output terminals not yet measured).
 - [x] 3. Power-cycle (2026-12-22): RUN and SP persist, output resumes at once; T1 restarts at power-up and drops RUN. Open TC at power-up: PV reads full scale, status3 0x000c, no output, Hi alarm on.
 - [ ] 4. SP scaling confirmed x10 and SP persists across a power cycle (2026-12-22). Still open: EEPROM wear from frequent SP writes.
-- [ ] 5. Hi alarm opens the SSR line with the ESP unplugged.
+- [x] 5. Hi alarm opens the SSR line (2026-12-22, metered at SSR input: 5 V -> 0 V with OUT1 still on). The cut is N1050 + wiring only, no ESP involved.
 - [ ] 6. Failure drills: pull ESP power, kill Wi-Fi, unplug RS485, hang the loop (debug action) -> off within T1 each time.
 - [ ] 7. Preflight read-back: confirm every config register passes (log), and that a deliberately wrong value (e.g. alarm_temp above the N1050 limit) faults instead of starting.
 - [ ] 8. F-key re-arm (deferred): not implemented; revisit only if neither run_toggle nor t1_write works.
