@@ -20,17 +20,17 @@ t2 = 0, t.Str = RUN, t.RUN = off, SP = min.
 ## Firmware
 ```
 uv venv --python 3.12 ~/esphome-venv && uv pip install --python ~/esphome-venv/bin/python esphome   # once
-cp -n esphome/secrets.yaml.example esphome/secrets.yaml   # gitignored; fill in wifi, encryption_key_kiln, ota_password
-~/esphome-venv/bin/esphome compile esphome/kiln.yaml
-~/esphome-venv/bin/esphome run esphome/kiln.yaml        # first flash over USB
+cp -n secrets.yaml.example secrets.yaml   # gitignored; fill in wifi, encryption_key_kiln, ota_password
+~/esphome-venv/bin/esphome compile kiln.yaml
+~/esphome-venv/bin/esphome run kiln.yaml        # first flash over USB
 ```
 Edit the safety substitutions at the top of `kiln.yaml` (hard_max 750, alarm_temp 750 are placeholders; keep alarm_temp = hard_max).
 The PV gate faults at PV >= hard_max, so keep targets below it or expect a fault on overshoot.
-Host tests: `g++ -std=c++17 -o /tmp/t esphome/test/engine_test.cpp esphome/components/n1050_profile/engine.cpp && /tmp/t`
-and `bun esphome/test/card_test.mjs`.
+Host tests: `g++ -std=c++17 -o /tmp/t test/engine_test.cpp components/n1050_profile/engine.cpp && /tmp/t`
+and `bun test/card_test.mjs`.
 
 ## Home Assistant card
-1. Copy `esphome/ha/n1050-profile-card.js` to `<config>/www/` and add it as a dashboard resource: `/local/n1050-profile-card.js`, type module.
+1. Install with HACS (custom repository, type Dashboard), which adds the resource. By hand: copy `dist/n1050-profile-card.js` to `<config>/www/` and add `/local/n1050-profile-card.js` as a JavaScript module resource.
 2. Card YAML:
 ```
 type: custom:n1050-profile-card
@@ -56,5 +56,5 @@ Read-only first: flash, confirm PV/SP/MV/status words update, swap A/B if not. T
 - [ ] 8. F-key re-arm (deferred): not implemented; revisit only if neither run_toggle nor t1_write works.
 
 ## Debug access (no front panel needed)
-`esphome/tools/n1050.py r ADDR [COUNT] | w ADDR VALUE | a start|abort|clear_fault` (registers: manual, attachment 1).
+`tools/n1050.py r ADDR [COUNT] | w ADDR VALUE | a start|abort|clear_fault` (registers: manual, attachment 1).
 Writes bypass every safety gate. To compile it out, delete the `packages: debug:` include in `kiln.yaml`.

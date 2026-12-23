@@ -1,7 +1,7 @@
 globalThis.HTMLElement = class { attachShadow(){ return {}; } };
 const reg = {}; globalThis.customElements = { get: ()=>null, define: (n,c)=>{reg[n]=c;} };
 globalThis.window = globalThis;
-await import('../ha/n1050-profile-card.js');
+await import('../dist/n1050-profile-card.js');
 const C = reg['n1050-profile-card']; const c = new C();
 let n=0, f=0; const ok=(x,m)=>{n++; if(!x){f++; console.log('FAIL',m);}};
 c._cfg = {hard_max:750, min_sp:20};
