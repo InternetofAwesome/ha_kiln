@@ -20,6 +20,7 @@
  */
 const MAX_STEPS = 32;
 const MAX_TOTAL_S = 12 * 3600;
+const SPIN_AFTER_MS = 250, LOAD_TIMEOUT_MS = 10000;
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const line1 = (color, dash) => `style="stroke:${color}" stroke-width="1"${dash ? ` stroke-dasharray="${dash}"` : ""}`;
@@ -153,13 +154,14 @@ class N1050ProfileCard extends HTMLElement {
       if (!this._dirty) this._rows = this._plan.map((x) => ({ ...x }));
       this._renderTable();
     }
+    if (this._sent && !this._pending(this._sent)) this._loadDone("");
     this._renderChart();
   }
   // true while the edited rows differ from the profile the device reports
-  _pending() {
+  _pending(rows = this._rows) {
     const plan = this._plan || [];
     const sec = (m) => Math.round(m * 60);
-    return this._rows.length !== plan.length || this._rows.some((x, i) =>
+    return rows.length !== plan.length || rows.some((x, i) =>
       !(Math.abs(x.t - plan[i].t) < 0.01 && sec(x.r) === sec(plan[i].r) && sec(x.h) === sec(plan[i].h)));
   }
   // rows to draw as a preview: edits the device has not confirmed
@@ -174,7 +176,10 @@ class N1050ProfileCard extends HTMLElement {
     if (!conn || !conn.subscribeEvents) return;
     this._unsub = conn.subscribeEvents((ev) => {
       const text = ev && ev.data && ev.data.profile;
-      if (typeof text === "string") this._syncProfile(text);
+      if (typeof text !== "string") return;
+      this._syncProfile(text);
+      // the device answers a rejected load with the profile it already had
+      if (this._sent) this._loadDone("Not accepted by the controller; check 'Last error'.");
     }, `esphome.${this._cfg.node}_profile`);
   }
 
@@ -249,6 +254,8 @@ button{background:transparent;color:var(--primary-color);border:1px solid var(--
 button:disabled{color:var(--disabled-text-color);border-color:var(--divider-color);cursor:not-allowed}
 button.pri:enabled{background:var(--primary-color);border-color:var(--primary-color);color:var(--text-primary-color,#fff)}
 button.stop:enabled{color:var(--error-color,#db4437);border:2px solid currentColor}
+button.busy::after{content:"";display:inline-block;width:12px;height:12px;margin-left:8px;vertical-align:-2px;border:2px solid var(--primary-text-color);border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
 button.sm{padding:6px 10px}
 button.icon{border:0;color:var(--primary-text-color);font-size:18px}
 dialog{background:var(--card-background-color,#fff);color:var(--primary-text-color);font-size:14px;font-family:inherit}
@@ -350,10 +357,23 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
   async _load() {
     const v = this._validate();
     if (v.errs.length) { this._renderTable(); return; }
+    this._sent = this._rows.map((x) => ({ ...x }));
+    this._msg("");
+    this.$("load").disabled = true;
+    this._spinTimer = setTimeout(() => this.$("load").classList.add("busy"), SPIN_AFTER_MS);
+    this._loadTimer = setTimeout(() => this._loadDone("No reply from the controller."), LOAD_TIMEOUT_MS);
     try {
       await this._svc("load_profile", this._payload());
-      this._msg("Sent. The preview line turns into the SP line once the device confirms; check 'Last error' if it does not.");
-    } catch (e) { this._msg(`Load failed: ${e.message || e}`); }
+    } catch (e) { this._loadDone(`Load failed: ${e.message || e}`); }
+  }
+  _loadDone(msg) {
+    this._sent = null;
+    clearTimeout(this._spinTimer);
+    clearTimeout(this._loadTimer);
+    this.$("load").classList.remove("busy");
+    this._msg(msg);
+    this._renderLive();
+    this._refreshValidation();
   }
   _msg(t) { this.$("msg").textContent = t; }
 
@@ -404,7 +424,8 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     });
     $("errs").innerHTML = v.errs.map((e) => `⚠ ${esc(e)}`).join("<br>");
     $("info").textContent = `${this._rows.length} of ${MAX_STEPS} steps · ${fmtT(v.total)} of 12:00:00 · hard max ${this._cfg.hard_max}°C` + (this._dirty && this._pending() ? " · preview, not loaded" : "");
-    $("load").disabled = v.errs.length > 0;
+    const st = this._state();
+    $("load").disabled = !!this._sent || st === "RUNNING" || st === "PREFLIGHT" || v.errs.length > 0;
     this._renderChart();
   }
 
@@ -440,7 +461,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     const busy = st === "RUNNING" || st === "PREFLIGHT";
     $("start").disabled = st !== "IDLE";
     $("abort").disabled = !busy;
-    $("load").disabled = busy || this._validate().errs.length > 0;
+    $("load").disabled = !!this._sent || busy || this._validate().errs.length > 0;
     this._markStep();
     this._renderChart();
   }
