@@ -604,11 +604,12 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     const lab = [];
     if (temps.length) {
       const lo0 = Math.min(...temps), hi0 = Math.max(...temps), span = Math.max(hi0 - lo0, 10);
-      // with terms on the graph, keep the temperatures in the upper part
-      const lo = lo0 - span * (pct.length ? 1.3 : 0.1), hi = hi0 + span * 0.05;
+      // with terms on the graph, keep the temperatures in the upper part (but not below 0 to do so)
+      const low = Math.max(Math.min(0, lo0), lo0 - span * (pct.length ? 1.3 : 0.1)), hi = hi0 + span * 0.05;
+      const step = niceStep(hi - low, 5);
+      const lo = Math.floor(low / step) * step; // the bottom of the axis is always a labelled value
       const Y = (c) => B - ((c - lo) / (hi - lo)) * (B - T);
-      const step = niceStep(span, 3);
-      for (let c = Math.ceil((lo0 - step) / step) * step; c <= hi; c += step) g += text(L - 4, Y(c) + 3, c);
+      for (let c = lo; c <= hi; c += step) g += text(L - 4, Y(c) + 3, c);
       g += poly(times.map((t, i) => [t, pv[i]]), X, Y, STYLE.pv);
       g += poly(times.map((t, i) => [t, sp[i]]), X, Y, STYLE.sp);
     } else g += text(170, H / 2, "No data yet", "middle");
