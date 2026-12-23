@@ -208,6 +208,9 @@ tr.cur td:first-child{font-weight:700}
 tr.cur td:first-child::before{content:"▶"}
 td.acts{white-space:nowrap;text-align:right}
 input{width:100%;max-width:90px;background:var(--input-fill-color,var(--secondary-background-color));color:var(--primary-text-color);border:0;border-bottom:1px solid var(--secondary-text-color);border-radius:4px 4px 0 0;padding:10px 8px;font-family:inherit;font-size:16px}
+.mins{display:block;position:relative;max-width:90px}
+.mins input{padding-right:24px}
+.mins::after{content:"m";position:absolute;right:8px;top:50%;transform:translateY(-50%);color:var(--secondary-text-color);pointer-events:none}
 input:focus{outline:0;border-bottom:2px solid var(--primary-color)}
 input.bad{border-bottom:2px solid var(--error-color,#db4437);outline:2px dashed var(--error-color,#db4437)}
 button{background:transparent;color:var(--primary-color);border:1px solid var(--divider-color);border-radius:999px;padding:10px 16px;font-size:14px;font-weight:500;font-family:inherit;cursor:pointer}
@@ -267,7 +270,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     <div class="fault" id="fault2"></div>
     <button class="sm" id="clear" style="display:none">Clear fault</button>
     <svg class="chart" id="run2" viewBox="0 0 340 190" style="margin-top:10px" role="img" aria-label="Setpoint and temperature over the run"></svg>
-    <table><thead><tr><th>#</th><th>Target °C</th><th>Ramp min</th><th>Hold min</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+    <table><thead><tr><th>#</th><th>Target °C</th><th>Ramp time</th><th>Hold time</th><th></th></tr></thead><tbody id="rows"></tbody></table>
     <div class="row" style="margin-top:12px;align-items:center"><button class="sm" id="add">+ Add step</button><span class="dim" id="info"></span></div>
     <div class="errs" id="errs"></div>
     <div class="dim" id="msg" style="margin-top:8px"></div>
@@ -329,8 +332,9 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     tb.innerHTML = "";
     this._rows.forEach((x, i) => {
       const tr = document.createElement("tr");
-      const cell = (k, val) => `<td><input data-i="${i}" data-k="${k}" type="number" step="any" value="${esc(val)}" class="${v.bad.has(`${i}${k}`) ? "bad" : ""}"></td>`;
-      tr.innerHTML = `<td>${i + 1}</td>${cell("t", x.t)}${cell("r", x.r)}${cell("h", x.h)}
+      const cell = (k, val) => `<input data-i="${i}" data-k="${k}" type="number" step="any" value="${esc(val)}" class="${v.bad.has(`${i}${k}`) ? "bad" : ""}">`;
+      const mins = (k, val) => `<td><span class="mins">${cell(k, val)}</span></td>`;
+      tr.innerHTML = `<td>${i + 1}</td><td>${cell("t", x.t)}</td>${mins("r", x.r)}${mins("h", x.h)}
         <td class="acts"><button class="sm" data-a="up" data-i="${i}">↑</button> <button class="sm" data-a="dn" data-i="${i}">↓</button> <button class="sm" data-a="rm" data-i="${i}">×</button></td>`;
       tb.appendChild(tr);
     });
